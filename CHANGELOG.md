@@ -7,6 +7,21 @@ All notable changes to Weave Client are recorded here. The format follows
 The newest entries are what the app shows under **What's new** after it updates, so they are
 written for the people using it rather than for the people building it.
 
+## [0.1.82] - 2026-12-14
+
+### Fixed
+- **A screen share without sound shows up when you watch it.** Watching someone's screen
+  asks for its picture and its sound together. When the share had no sound, the server's
+  "there is no sound" answer could be mistaken for its answer about the picture, and the
+  picture never appeared. Needs Weave Server 0.1.44 or later; against an older server it
+  behaves as before.
+
+### Added
+- **A guided phone app.** A separate, phone-sized app for a guided account: one person, one
+  conversation, with messages, pictures, calls and screen-watching, installed free from a
+  setup link to an iPhone's Home Screen. Built with `npm run build:guided` and served by the
+  server; nothing changes in the desktop app.
+
 ## [0.1.81] - 2026-11-19
 
 ### Fixed

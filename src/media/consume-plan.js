@@ -183,3 +183,23 @@ export function createFlights() {
         get size() { return flying.size; },
     };
 }
+
+/**
+ * Whether a refusal belongs to the ask a waiter is waiting on.
+ *
+ * Several asks can be in flight at once — a share's picture and its audio, say — and every
+ * refusal arrives as a plain `error` frame. The server names what it refused on `detail`
+ * ({ for, cid, slot }); a refusal that names a DIFFERENT stream is left for that stream's
+ * own waiter. Without that, the refusal of a share's missing audio was taken by the wait for
+ * its picture, which gave up, and the picture that arrived a moment later had nobody waiting
+ * for it. A refusal that names nothing (an older server) is taken by whoever is first, as it
+ * always was.
+ *
+ * @param {{ for: string, cid: string, slot: string }|null} about what the waiter asked for
+ * @param {{ detail?: object }} error the error frame
+ */
+export function refusalIsFor(about, error) {
+    const named = error?.detail;
+    if (!about || !named || named.for !== about.for) return true;
+    return named.cid === about.cid && named.slot === about.slot;
+}

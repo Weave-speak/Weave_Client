@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-electron/
+dist-guided/
 release/
 .vite/
 .DS_Store
@@ -20,3 +21,4 @@ build/*.bmp
 # committed — the release machine has the C++ toolchain, and a binary does not belong in git.
 native/audio-capture/weave-audio-capture.exe
 native/audio-capture/*.obj
+src/guided/public/*.png

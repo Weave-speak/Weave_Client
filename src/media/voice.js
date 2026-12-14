@@ -38,7 +38,7 @@ import { bestFitFramerate } from './presets.js';
 import { createStallDetector, readFlow } from './stall.js';
 import { pickTransport } from './ice-path.js';
 import { watchesToRestore } from './watch-resume.js';
-import { consumeVerdict, reconcileConsumers, wantedStreams, createFlights } from './consume-plan.js';
+import { consumeVerdict, reconcileConsumers, wantedStreams, createFlights, refusalIsFor } from './consume-plan.js';
 
 // Bundled beside the app; under weave:// and vite alike this resolves to a real URL.
 const GATE_WORKLET_URL = new URL('./gate-worklet.js', import.meta.url);
@@ -322,7 +322,13 @@ export function createVoice({
      * timeout matters: without it a dropped reply leaves a promise pending for ever and the
      * call simply never finishes connecting, with nothing in any log to say why.
      */
-    function waitFor(type, match = () => true) {
+    /**
+     * The next `type` frame that matches, or the server's refusal.
+     *
+     * `about` names what was asked for, so a refusal of some OTHER ask in flight is left
+     * for that ask's own waiter (see refusalIsFor).
+     */
+    function waitFor(type, match = () => true, about = null) {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 waiters.delete(waiter);
@@ -331,6 +337,7 @@ export function createVoice({
 
             const waiter = (msg) => {
                 if (msg.type === 'error') {
+                    if (!refusalIsFor(about, msg)) return false;
                     clearTimeout(timer);
                     waiters.delete(waiter);
                     reject(new Error(msg.message ?? 'The server refused that.'));
@@ -1273,7 +1280,8 @@ export function createVoice({
         const transport = await ensureRecv();
         if (!current()) return null;
         link.send('consume', { cid, slot, rtpCapabilities: device.rtpCapabilities });
-        const info = await waitFor('consumed', (m) => current() && m.cid === cid && m.slot === slot);
+        const info = await waitFor('consumed', (m) => current() && m.cid === cid && m.slot === slot,
+            { for: 'consume', cid, slot });
         if (!current() || transport.closed) return null;
 
         const consumer = await transport.consume({

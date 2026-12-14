@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    refusalIsFor,
     wantedStreams, consumeVerdict, reconcileConsumers, createFlights,
 } from '../src/media/consume-plan.js';
 
@@ -251,4 +252,21 @@ test('a teardown forgets what is in flight, so nothing after it waits on a reque
     assert.equal(flights.run('SAN:audio', 'p-1', () => 'should not run'), current);
     pending.open('done');
     assert.equal(await current, 'done');
+});
+
+test('a refusal of a share\'s missing audio is not taken by the wait for its picture', () => {
+    // The exact frame that cost the picture: a share with no audio, both asked for at once.
+    const audioRefused = { type: 'error', code: 'no_producer',
+        detail: { for: 'consume', cid: 'C1', slot: 'screen-audio' } };
+    assert.equal(refusalIsFor({ for: 'consume', cid: 'C1', slot: 'screen' }, audioRefused), false);
+    assert.equal(refusalIsFor({ for: 'consume', cid: 'C1', slot: 'screen-audio' }, audioRefused), true);
+    assert.equal(refusalIsFor({ for: 'consume', cid: 'C2', slot: 'screen-audio' }, audioRefused), false,
+        'nor by the same stream of somebody else');
+});
+
+test('a refusal that names nothing is taken by whoever waits, as against an older server', () => {
+    assert.equal(refusalIsFor({ for: 'consume', cid: 'C1', slot: 'screen' }, { type: 'error', code: 'no_producer' }), true);
+    assert.equal(refusalIsFor(null, { type: 'error', detail: { for: 'consume', cid: 'C1', slot: 'mic' } }), true);
+    assert.equal(refusalIsFor({ for: 'consume', cid: 'C1', slot: 'mic' },
+        { type: 'error', detail: { for: 'produce', slot: 'webcam' } }), true, 'another kind of ask is not this rule\'s business');
 });

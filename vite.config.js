@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 
 // Two build targets from one source tree.
@@ -14,7 +16,45 @@ import { defineConfig } from 'vite';
 // runs scripts through cmd, which has no inline environment prefix. The variable still
 // works when it is set, for anyone who prefers it.
 export default defineConfig(({ mode }) => {
-    const target = process.env.WEAVE_TARGET ?? (mode === 'desktop' ? 'desktop' : 'browser');
+    const target = process.env.WEAVE_TARGET ?? (mode === 'desktop' ? 'desktop' : mode === 'guided' ? 'guided' : 'browser');
+
+    // The third build: the guided phone app (src/guided). A separate page with its own
+    // service worker, served by a Weave server at /sis/. Built for iPhone Safari as well as
+    // Chromium, since an iPhone is the device it exists for.
+    if (target === 'guided') {
+        return {
+            base: './',
+            publicDir: 'src/guided/public',
+            define: {
+                __WEAVE_TARGET__: JSON.stringify('guided'),
+                __WEAVE_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.0.0'),
+            },
+            build: {
+                outDir: 'dist-guided',
+                emptyOutDir: true,
+                target: ['safari16', 'chrome120'],
+                sourcemap: true,
+                rollupOptions: {
+                    input: { main: 'guided.html', sw: 'src/guided/sw.js' },
+                    output: {
+                        // The worker at a fixed name beside the page: its scope is the
+                        // directory it is served from, and the page registers it by name.
+                        entryFileNames: (chunk) => (chunk.name === 'sw' ? 'sw.js' : 'assets/[name]-[hash].js'),
+                    },
+                },
+            },
+            plugins: [{
+                // The server serves index.html for /sis/; the source page has its own name so
+                // it does not collide with the main app's index.html.
+                name: 'guided-index',
+                closeBundle() {
+                    const from = path.resolve('dist-guided', 'guided.html');
+                    if (fs.existsSync(from)) fs.renameSync(from, path.resolve('dist-guided', 'index.html'));
+                },
+            }],
+            server: { port: 5174, strictPort: true },
+        };
+    }
 
     return {
         base: './',

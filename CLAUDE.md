@@ -3,10 +3,10 @@
 The desktop and browser client for [Weave](https://github.com/Weave-speak/Weave_Server),
 a self-hosted voice/text app. **MIT**, deliberately more permissive than the AGPL server:
 a protocol needs clients, and nobody should have to open-source their app to talk to a
-Weave server. One source tree, two builds — browser (`npm run build`) and Electron desktop
-(`npm run build:desktop`).
+Weave server. One source tree, three builds — browser (`npm run build`), Electron desktop
+(`npm run build:desktop`), and the guided phone app (`npm run build:guided`, below).
 
-Current release: **0.1.69**. Windows installers are published to GitHub Releases, unsigned,
+Current release: **0.1.82**. Windows installers are published to GitHub Releases, unsigned,
 so SmartScreen warns until a certificate exists.
 
 ## Commands
@@ -69,6 +69,7 @@ holds the app log. Fatal startup errors go to `%TEMP%\weave\startup-crash.log`.
 | "Test my setup" in Voice & Audio | `src/media/mic-test.js` |
 | Message chimes | `src/room/notify.js` |
 | What's New after an update | `src/updates/changelog.js` (pure), `src/updates/whats-new.js` (dialog) |
+| The guided phone app — one conversation, iPhone Home Screen, the phrase lock | `src/guided/` (`main.js` controller, `views.js` pure markup, `sw.js` notifications), `guided.html`; built to `dist-guided/` and served by the server at `/sis/` (see the server's `docs/guided.md`) |
 | Bubbles — drifting, the popup chat, the list | `src/room/bubbles.js` (controller), `src/ui/bubbles.js` (motion), `src/room/bubble-store.js` (state), `src/room/views/bubbles.js` |
 
 ## Conventions

@@ -13,7 +13,7 @@ import './styles.css';
 import { createAuth } from './auth/index.js';
 import { platform, VERSION, noteOriginIsWeave } from './platform/index.js';
 import { activeServer, rememberServer, setActive } from './server/store.js';
-import { parseDeepLink } from './server/deeplink.js';
+import { parseDeepLink, parseHashRoute } from './server/deeplink.js';
 import { discover, OUTCOME } from './server/discover.js';
 import { createUpdateBanner } from './updates/banner.js';
 import { showWhatsNewIfUpdated } from './updates/whats-new.js';
@@ -167,6 +167,10 @@ async function sendDiagnostics(report) {
  * than mounting inside the auth shell.
  */
 async function enterRoom({ api, user, token, server, autoJoin = true }) {
+    // The auth screens are over. Left alone, the address of somebody who has just registered
+    // still says #/register, and reloading the tab would ask them to register again.
+    history.replaceState(null, '', '#/signin');
+
     // Features are re-learned at every entry, never trusted from the stored snapshot.
     // The cached copy dates from when the server was ADDED — a server upgraded since
     // then would leave whole features (the DM rail, browsing) silently dead here.
@@ -278,8 +282,16 @@ async function boot(notice = null) {
         },
     });
 
-    const route = () => location.hash.replace('#/', '') || 'signin';
-    const show = async () => { await auth.show(route()); refreshServerPill(); };
+    const show = async () => {
+        const { route, code } = parseHashRoute(location.hash);
+        if (code) {
+            try { sessionStorage.setItem('weave:pending-invite', code); } catch { /* typing works */ }
+            // Out of the address bar and the history, where a used code has no business.
+            history.replaceState(null, '', `#/${route}`);
+        }
+        await auth.show(route);
+        refreshServerPill();
+    };
 
     await show();
     // Why the person is looking at a login screen they did not ask for — an admin

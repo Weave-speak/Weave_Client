@@ -689,6 +689,9 @@
        an implicit overlapping row. fit-content caps the stage so the text keeps at
        least its promised share of the page. */
     grid-template-rows: auto fit-content(62%) minmax(0, 1fr) auto auto;
+    /* Stated, because an implicit column is as wide as its widest child: on a phone that
+       was wider than the panel, and the send button went off the edge. */
+    grid-template-columns: minmax(0, 1fr);
     background:
         var(--noise),
         radial-gradient(900px 480px at 50% -10%, rgb(var(--accent-rgb) / 0.05) 0%, transparent 70%),

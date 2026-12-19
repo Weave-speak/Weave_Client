@@ -34,3 +34,17 @@ export function parseDeepLink(raw) {
 
     return { verb: 'join', server, code };
 }
+
+/**
+ * The browser's version of the same thing: `#/register?code=XXXX`, from "Continue in your
+ * browser" on an invite page.
+ *
+ * Splits a location hash into the screen to show and the invite code it carried, if any.
+ * There is no server in it, because a web page has exactly one: whoever served it. The same
+ * allow-list applies to the code, and a bad one is dropped rather than refusing the screen.
+ */
+export function parseHashRoute(hash) {
+    const [route, query = ''] = String(hash ?? '').replace(/^#\/?/, '').split('?');
+    const code = new URLSearchParams(query).get('code')?.trim().toUpperCase() ?? '';
+    return { route: route || 'signin', code: CODE_RE.test(code) ? code : null };
+}

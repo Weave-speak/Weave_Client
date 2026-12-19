@@ -7,6 +7,18 @@ All notable changes to Weave Client are recorded here. The format follows
 The newest entries are what the app shows under **What's new** after it updates, so they are
 written for the people using it rather than for the people building it.
 
+## [Unreleased]
+
+### Added
+- **Weave in a browser.** The web version is now served by Weave Server 0.1.45 and later, at
+  the server's own address, with nothing to install. An invite link can be continued there,
+  with the code already filled in.
+
+### Fixed
+- **The room fits a phone-width window.** Its contents ran past the right edge, cutting off
+  the send button.
+- Reloading the web version after registering asks you to sign in, not to register again.
+
 ## [0.1.82] - 2026-12-14
 
 ### Fixed

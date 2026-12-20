@@ -6,7 +6,7 @@ a protocol needs clients, and nobody should have to open-source their app to tal
 Weave server. One source tree, three builds — browser (`npm run build`), Electron desktop
 (`npm run build:desktop`), and the guided phone app (`npm run build:guided`, below).
 
-Current release: **0.1.82**. Windows installers are published to GitHub Releases, unsigned,
+Current release: **0.1.83**. Windows installers are published to GitHub Releases, unsigned,
 so SmartScreen warns until a certificate exists.
 
 ## Commands

@@ -26,6 +26,7 @@ import {
     adminUsersPanel, adminChannelsPanel, adminSoundsPanel, adminServerPanel, adminDangerPanel,
     adminBugsPanel, adminModerationPanel, adminInvitesPanel, adminSettingsPanel, adminBubblesPanel,
 } from './admin.js';
+import { themesSection, adminThemesPanel } from './themes.js';
 import {
     settingsFrame, profilePanel, voicePanel, appearancePanel, invitesPanel, inviteMessage, sessionsPanel,
     securityPanel, bugPanel, placeholderPanel, sectionById, PLACEHOLDER_REASONS, notificationsPanel,
@@ -145,7 +146,10 @@ export function createSettings({
     // un-pauses the person's microphone and tells the room. The room owns the socket.
     liftServerMute = () => false,
     // Bubble photos are behind the session; the room's cache turns an id into a URL.
-    bubblePhotos = null }) {
+    bubblePhotos = null,
+    // The theme controller (theme/index.js): what is installed, offered and chosen. Null
+    // where there is none, which leaves Appearance without its Themes section.
+    themes = null }) {
     const store = settingsFor(server.id);
     let me = signedInAs;
     let current = 'profile';
@@ -253,7 +257,8 @@ export function createSettings({
                 question: sec.question, questions: sec.questions, features,
                 error: sec.error, notice: sec.notice, loading: sec.loading,
             });
-            case 'appearance': return appearancePanel({ prefs });
+            case 'appearance': return appearancePanel({ prefs, themes: themesSection(themes, { armedKey: adm.armedKey }) });
+            case 'admin-themes': return adminThemesPanel(themes, { armedKey: adm.armedKey });
             case 'notifications': return notificationsPanel({ prefs });
             case 'invites': return invitesPanel({
                 invite, busy: inviteBusy, error: inviteError,
@@ -419,6 +424,9 @@ export function createSettings({
 
     /** Fetch whatever the open admin panel shows. Stale data is replaced, not merged. */
     async function loadAdminData() {
+        // The theme list asks the server only whether it changed (a 304 when not); the
+        // controller's own subscription redraws the panel if it did.
+        if (current === 'appearance' || current === 'admin-themes') themes?.sync().catch(() => {});
         try {
             if (current === 'admin-users') {
                 const { members } = await api.request('GET', '/api/admin/members');
@@ -501,6 +509,45 @@ export function createSettings({
     }
 
     /** First click arms, second fires — the repaint between them shows the question. */
+    function wireThemes() {
+        if (!themes) return;
+        const el = modal.element;
+        const run = (p) => Promise.resolve(p).catch(() => {}).finally(() => { if (modal.isOpen) renderPanel(); });
+        $$('[data-theme-choose]', el).forEach((b) => b.addEventListener('click', () =>
+            run(themes.choose({ mode: b.dataset.themeChoose }))));
+        $$('[data-theme-apply]', el).forEach((b) => b.addEventListener('click', () => {
+            const [origin, ...rest] = b.dataset.themeApply.split('|');
+            run(themes.choose({ mode: 'pack', origin, id: rest.join('|') }));
+        }));
+        $$('[data-theme-download]', el).forEach((b) => b.addEventListener('click', () =>
+            run(themes.download(b.dataset.themeDownload))));
+        $$('[data-theme-delete]', el).forEach((b) => b.addEventListener('click', () =>
+            armThen(`theme-delete:${b.dataset.themeDelete}`, () => {
+                const [origin, ...rest] = b.dataset.themeDelete.split('|');
+                run(themes.remove(origin, rest.join('|')));
+            })));
+        $('[data-theme-scripts]', el)?.addEventListener('change', (e) => run(themes.setScripts(e.target.checked)));
+
+        // -- administrators --
+        $('[data-theme-upload]', el)?.addEventListener('click', () => $('[data-theme-file]', el)?.click());
+        $('[data-theme-file]', el)?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (file) run(themes.adminUpload(file));
+        });
+        $$('[data-theme-default]', el).forEach((b) => b.addEventListener('click', () =>
+            run(themes.adminSetDefault(b.dataset.themeDefault || null))));
+        $$('[data-theme-remove]', el).forEach((b) => b.addEventListener('click', () =>
+            armThen(`theme-remove:${b.dataset.themeRemove}`, () => run(themes.adminDelete(b.dataset.themeRemove)))));
+        $$('[data-theme-try]', el).forEach((b) => b.addEventListener('click', () => run(themes.tryOnDevice(b.dataset.themeTry))));
+        $('[data-theme-end-try]', el)?.addEventListener('click', () => run(themes.endTry()));
+    }
+
+    // The theme list changes under the dialog: a download finishing, an admin elsewhere
+    // removing a pack. Only the two panels that show it are redrawn.
+    themes?.subscribe(() => {
+        if (modal.isOpen && (current === 'appearance' || current === 'admin-themes')) renderPanel();
+    });
+
     function armThen(key, fire) {
         if (adm.armedKey === key) { adm.armedKey = null; fire(); return; }
         adm.armedKey = key;
@@ -1283,6 +1330,7 @@ export function createSettings({
         paintActiveMic();
         wireMicTest();
         wireAdminPanel();
+        wireThemes();
         wireAvatar();
         wireBanner();
         wireName();

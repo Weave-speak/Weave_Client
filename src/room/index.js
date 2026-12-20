@@ -40,6 +40,7 @@ import { attachChipView } from './views/attach.js';
 import { createModal } from '../ui/modal.js';
 import { platform } from '../platform/index.js';
 import { userHue } from '../ui/hue.js';
+import { canvasTheme } from '../theme/canvas.js';
 import { mentionQuery, matchMentions, insertMention } from './mentions.js';
 import {
     parseCommand, commandQuery, matchCommands, completeCommand, resultItem, refusalItem, COMMAND_REFUSALS,
@@ -111,7 +112,7 @@ const BUNDLED_CUE_URLS = {
     message: new URL('../assets/sounds/new_text.ogg', import.meta.url).href,
 };
 
-export function createRoom({ mount, api, link, user, server, features = [], onSignedOut }) {
+export function createRoom({ mount, api, link, user, server, features = [], onSignedOut, themes = null }) {
     const state = createRoomState({
         me: user,
         server: { name: server?.lastSeen?.name ?? server?.label ?? 'Weave' },
@@ -158,6 +159,23 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
     platform.windowState.state()
         .then((now) => { if (now) { windowState = now; applyMotionPrefs(); } })
         .catch(() => { /* an older shell; the assumption above stands */ });
+
+    // A skin changes what every view draws with — icons, the canvases' hues, which motion
+    // it allows — so a change of skin is a repaint and a fresh look at the motion plan.
+    const onThemeChanged = () => { repaint(); applyMotionPrefs(); };
+    window.addEventListener('weave:theme-changed', onThemeChanged);
+    // A skin's widgets see only this: hues and levels of whoever is in the call, and the
+    // three facts about your own call. Never a name, a message or a channel.
+    themes?.setWidgetSource(() => {
+        const me = state.toShell().me;
+        const inCall = Boolean(state.raw.currentChannelId);
+        const voices = inCall ? roomPeers().map((p) => ({
+            hue: userHue(p.username ?? String(p.cid)),
+            level: voiceLevels.get(p.cid) ?? 0,
+        })) : [];
+        if (inCall) voices.unshift({ hue: userHue(user?.username ?? 'me'), level: voiceLevels.get('self') ?? 0, self: true });
+        return { voices, call: { inCall, muted: Boolean(me?.muted), deafened: Boolean(me?.deafened) } };
+    });
 
     /** The people standing in MY room right now, producers and all — the sync's truth. */
     const roomPeers = () => [...state.raw.peers.values()]
@@ -460,6 +478,7 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
         openWhatsNew,
         liftServerMute: (userId) => link.send('serverMute', { userId, muted: false }),
         bubblePhotos,
+        themes,
     });
 
     /**
@@ -1280,14 +1299,17 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
             windowFocused: windowState.focused,
         });
         bubbleRoom?.setMoving(plan.run);
+        themes?.setMotion(plan.run);
         background?.setMaxFps(plan.backgroundFps);
         if (!plan.run) {
             background?.stop();
             loom?.stop();
             return;
         }
-        background?.start();
-        loom?.start();
+        // A skin may switch either canvas off entirely; stopped is also cleared, so
+        // nothing of the default look shows through its own background.
+        if (canvasTheme.background === 'off') background?.stop(); else background?.start();
+        if (canvasTheme.loom === 'off') loom?.stop(); else loom?.start();
     }
 
     /* ── talking to the server ───────────────────────────────────────────── */
@@ -1297,6 +1319,11 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
         // is answered either by its acknowledgement or by an error, and a refusal is owed a
         // sentence rather than the silence it used to get.
         peerActions?.observe(msg);
+
+        if (msg.type === 'themes:changed') {
+            themes?.onServerMessage(msg);
+            return;
+        }
 
         // Module messages arrive namespaced, so a module can never shadow a core type.
         if (bubbleRoom?.handle(msg)) {
@@ -3473,6 +3500,8 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
         destroy() {
             document.removeEventListener('fullscreenchange', onFullscreenChange);
             unwatchWindow();
+            window.removeEventListener('weave:theme-changed', onThemeChanged);
+            themes?.setWidgetSource(null);
             profileView.close();
             clearTimeout(fullscreenHoldTimer);
             clearInterval(syncTimer);

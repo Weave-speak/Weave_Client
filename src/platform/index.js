@@ -147,6 +147,7 @@ const browserPlatform = {
     hotkeys: noHotkeys,
     // A tab's own visibility events work, and the renderers already listen for them.
     windowState: noWindowState,
+    theme: { available: false, setChrome() {}, consumeSafeMode: () => false },
     // A browser has no log file to offer. A bug report from one is the description alone,
     // which is still worth sending — most of a report is what the person says anyway.
     diagnostics: {
@@ -255,6 +256,11 @@ const desktopPlatform = {
     windowState: (typeof window !== 'undefined' && window.weaveNative?.windowState)
         ? { available: true, ...window.weaveNative.windowState }
         : noWindowState,
+
+    // The native window's colours for the skin in use. Absent in a plain browser.
+    theme: (typeof window !== 'undefined' && window.weaveNative?.theme)
+        ? { available: true, ...window.weaveNative.theme }
+        : { available: false, setChrome() {}, consumeSafeMode: () => false },
 
     // Shortcuts that work while another program is in front. Absent in a plain browser,
     // where the room falls back to listening for the key itself while the page has focus.

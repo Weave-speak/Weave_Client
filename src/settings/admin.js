@@ -455,6 +455,7 @@ export function adminInvitesPanel({ invites = null, error = null, notice = null,
  */
 export const SETTINGS_SHOWN_ELSEWHERE = new Set([
     'sounds.defaultJoinSound', 'sounds.defaultLeaveSound', 'sounds.birthdayUserId', 'sounds.birthdaySound',
+    'themes.defaultTheme',
 ]);
 
 function settingControl(item) {
@@ -594,7 +595,13 @@ export function adminServerPanel({ overview = null, logs = null, audit = null, c
 }
 
 /** ADMIN_SERVER_MUTED → "Server muted". The codes are for grep; people read words. */
+const AUDIT_WORDS = {
+    'theme.add': 'Theme added', 'theme.replace': 'Theme replaced',
+    'theme.remove': 'Theme removed', 'theme.default': 'Default theme changed',
+};
+
 export const auditAction = (code) => {
+    if (AUDIT_WORDS[code]) return AUDIT_WORDS[code];
     const words = String(code ?? '').replace(/^ADMIN_/, '').toLowerCase().replace(/_/g, ' ');
     return words ? words[0].toUpperCase() + words.slice(1) : 'Unknown';
 };

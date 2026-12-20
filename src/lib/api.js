@@ -19,7 +19,7 @@ const TIMEOUT_MS = 15_000;
 export function createApi({ origin, token = null }) {
     let bearer = token;
 
-    async function request(method, path, { body, timeoutMs = TIMEOUT_MS, raw = false } = {}) {
+    async function request(method, path, { body, timeoutMs = TIMEOUT_MS, raw = false, headers = {} } = {}) {
         let response;
         try {
             response = await fetch(origin + path, {
@@ -28,6 +28,7 @@ export function createApi({ origin, token = null }) {
                     ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
                     ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
                     Accept: 'application/json',
+                    ...headers,
                 },
                 body: body !== undefined ? JSON.stringify(body) : undefined,
                 signal: AbortSignal.timeout(timeoutMs),
@@ -154,6 +155,31 @@ export function createApi({ origin, token = null }) {
             if (!res.ok) {
                 throw new ApiError(data.message ?? data.error ?? 'The sound could not be uploaded.',
                     { status: res.status });
+            }
+            return data;
+        },
+
+        /**
+         * A theme pack (.weaveskin), raw. The server takes it apart, checks every file in
+         * it and says why when it will not have it — `detail.problems` lists each reason.
+         */
+        async uploadTheme(file) {
+            let res;
+            try {
+                res = await fetch(origin + '/api/themes', {
+                    method: 'POST',
+                    headers: { ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), 'Content-Type': 'application/zip' },
+                    body: file,
+                    credentials: 'omit',
+                    signal: AbortSignal.timeout(60_000),
+                });
+            } catch {
+                throw new ApiError('Lost contact with the server while uploading the pack.', { status: 0 });
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new ApiError(data.message ?? data.error ?? 'The pack could not be uploaded.',
+                    { status: res.status, detail: data.detail });
             }
             return data;
         },

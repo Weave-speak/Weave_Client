@@ -184,6 +184,16 @@ contextBridge.exposeInMainWorld('weaveNative', {
         info: () => ipcRenderer.invoke('weave:app.info'),
     },
 
+    /**
+     * The native window's colours for the skin in use: { scheme, background, symbols }.
+     * Checked again on the other side; remembered there for the next launch.
+     */
+    theme: {
+        setChrome: (chrome) => ipcRenderer.invoke('weave:theme.setChrome', {
+            scheme: chrome?.scheme, background: chrome?.background, symbols: chrome?.symbols,
+        }),
+    },
+
     /** Renderer lines land in the same file as the main process's, in order. */
     log: (level, message, meta) => {
         const allowed = ['error', 'warn', 'info', 'debug'];

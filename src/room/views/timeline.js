@@ -174,7 +174,7 @@ function message(m) {
     // whole row: right-clicking the text is how somebody copies it.
     const author = m.author?.id ? m.author.username : null;
     return `
-    <li class="${classes}" data-message="${esc(m.id)}">
+    <li class="${classes}" data-part="message" data-message="${esc(m.id)}">
       ${m.continued
         ? `<span class="msg-gutter-time" aria-hidden="true">${esc(m.at)}</span>`
         : avatar(m.author, { size: 'lg', presence: false, author })}
@@ -371,15 +371,15 @@ export const emptyState = (room = {}) => (room.id ? `
 
 export function timeline({ room = {}, items = [], typing = [], voice = {} } = {}) {
     return `
-    <main class="room">
-      <canvas class="room-bg" id="roomBg" aria-hidden="true"></canvas>
+    <main class="room" data-part="room">
+      <canvas class="room-bg" id="roomBg" data-part="room-background" aria-hidden="true"></canvas>
 
-      <header class="room-head" id="roomHead">
+      <header class="room-head" id="roomHead" data-part="room-head">
         <button type="button" class="icon-btn drawer-toggle" data-open-drawer
                 title="Rooms" aria-label="Show the room list">${icons.menu}</button>
         <span id="roomIcon" class="room-icon">${roomGlyph(room)}</span>
-        <h1>${esc(room.name ?? 'Room')}</h1>
-        <span class="room-topic" id="roomTopic" ${room.topic ? '' : 'hidden'}>${esc(room.topic ?? '')}</span>
+        <h1 data-part="room-name">${esc(room.name ?? 'Room')}</h1>
+        <span class="room-topic" id="roomTopic" data-part="topic" ${room.topic ? '' : 'hidden'}>${esc(room.topic ?? '')}</span>
         <span class="room-head-spacer"></span>
         <button type="button" class="icon-btn bubbles-btn" id="allBubblesBtn" data-all-bubbles hidden
                 title="Bubbles" aria-label="All bubbles">${icons.bubbles}</button>
@@ -392,13 +392,13 @@ export function timeline({ room = {}, items = [], typing = [], voice = {} } = {}
                 title="Add people to this room" aria-label="Add people to this private room">${icons.plus}</button>
       </header>
 
-      <div id="stageSlot"></div>
+      <div id="stageSlot" data-part="stage"></div>
 
-      <div class="timeline" id="timeline" tabindex="0" aria-label="Messages">
+      <div class="timeline" id="timeline" data-part="timeline" tabindex="0" aria-label="Messages">
         <div class="timeline-inner">
           <ol class="msg-list" id="msgList">${messageList(items)}</ol>
           ${items.length ? '' : emptyState(room)}
-          <div class="typing" aria-live="polite">${typingLine(typing)}</div>
+          <div class="typing" data-part="typing" aria-live="polite">${typingLine(typing)}</div>
         </div>
       </div>
 
@@ -406,18 +406,18 @@ export function timeline({ room = {}, items = [], typing = [], voice = {} } = {}
            so they never scroll away with the messages. Empty until the room fills it. -->
       <div class="bubbles-layer" id="bubblesLayer"></div>
 
-      <div class="voice-notice-slot" id="voiceNotice">${voiceNoticeMarkup(voice)}</div>
+      <div class="voice-notice-slot" id="voiceNotice" data-part="notice">${voiceNoticeMarkup(voice)}</div>
 
-      <div class="composer-wrap">
+      <div class="composer-wrap" data-part="composer">
         <form class="composer" id="composer">
-          <button type="button" class="composer-btn" data-attach
+          <button type="button" class="composer-btn" data-part="btn-attach" data-attach
                   title="Attach a file" aria-label="Attach a file">${icons.plus}</button>
           <textarea class="composer-input" id="composerInput" rows="1"
                     placeholder="Message ${esc(room.name ?? 'the room')}…"
                     aria-label="Write a message"></textarea>
-          <button type="button" class="composer-btn" data-emoji
+          <button type="button" class="composer-btn" data-part="btn-emoji" data-emoji
                   title="Emoji" aria-label="Insert an emoji">${icons.emoji}</button>
-          <button type="submit" class="composer-btn send" aria-label="Send">${icons.send}</button>
+          <button type="submit" class="composer-btn send" data-part="btn-send" aria-label="Send">${icons.send}</button>
         </form>
       </div>
     </main>`;

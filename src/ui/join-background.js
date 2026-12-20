@@ -23,7 +23,8 @@
 // Here nothing belongs to anyone, and strings plucking at moments you cannot predict IS the
 // effect — so `random` is kept, and merely made injectable so a test can seed it.
 
-import { drawString, hsl, HUE_WARP } from './loom.js';
+import { drawString, hsl } from './loom.js';
+import { canvasTheme } from '../theme/canvas.js';
 
 const ROWS = 11;
 /** Colour step between neighbouring strings. 33 degrees walks eleven strings through a rainbow. */
@@ -153,7 +154,7 @@ export class JoinBackground {
         // The faint warp the strings hang across.
         ctx.lineWidth = 1;
         for (let x = WARP_STEP * 0.5; x < w; x += WARP_STEP) {
-            ctx.strokeStyle = hsl(HUE_WARP, 40, 50, 0.04);
+            ctx.strokeStyle = hsl(canvasTheme.warpHue, 40, 50, 0.04);
             ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
         }
 

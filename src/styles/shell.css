@@ -3355,3 +3355,102 @@ button.peer-menu-head:focus-visible .peer-menu-head-hint { color: var(--ink-fain
     line-height: 1;
 }
 .emoji-pop button:hover { background: var(--accent-tint-hi); transform: scale(1.1); }
+
+/* ── Themes and skins ─────────────────────────────────────────────────────────
+   The widget slot exists in every shell but is only placed by a skin whose layout names
+   the `widget` region (theme/compile.js). Its frames are sandboxed documents drawing on
+   their own; the slot only sizes them. */
+.skin-widget-slot {
+    display: none;
+    gap: var(--s-2);
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+.skin-widget {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 48px;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
+}
+
+/* A sentence about the theme that has nothing else to live in: a removed pack, a skin
+   that hid a control it may not hide. Polite, bottom-centre, gone on its own. */
+.theme-notice {
+    position: fixed;
+    left: 50%;
+    bottom: var(--s-6);
+    transform: translateX(-50%);
+    z-index: var(--z-toast);
+    max-width: min(520px, calc(100vw - 2 * var(--s-5)));
+    padding: var(--s-3) var(--s-4);
+    border-radius: var(--r-3);
+    background: var(--surface-3);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    font-size: var(--t-sm);
+    line-height: var(--lh);
+    box-shadow: var(--shadow-2);
+}
+
+.theme-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-3);
+    overflow: hidden;
+    margin-bottom: var(--s-4);
+}
+.theme-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+    row-gap: var(--s-2);
+    padding: var(--s-2) var(--s-3);
+    border-bottom: 1px solid var(--line-soft);
+    min-height: 52px;
+}
+.theme-row:last-child { border-bottom: 0; }
+.theme-row.is-current { background: var(--accent-tint); }
+.theme-swatch {
+    display: inline-flex;
+    flex: none;
+    width: 60px;
+    height: 24px;
+    border-radius: var(--r-2);
+    overflow: hidden;
+    border: 1px solid var(--line);
+}
+.theme-swatch > span { flex: 1; }
+.theme-names {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 180px;
+    min-width: 0;
+}
+.theme-name { color: var(--ink); font-size: var(--t-base); }
+.theme-sub { color: var(--ink-faint); font-size: var(--t-xs); }
+.theme-badges { display: inline-flex; gap: var(--s-1); flex-wrap: wrap; }
+.theme-warnings {
+    margin: 0;
+    padding: var(--s-2) var(--s-3) var(--s-2) var(--s-6);
+    color: var(--ink-dim);
+    font-size: var(--t-xs);
+    border-bottom: 1px solid var(--line-soft);
+}
+.theme-notice { display: flex; align-items: center; gap: var(--s-3); }
+.theme-notice p { margin: 0; }
+.theme-notice button {
+    flex: none;
+    padding: var(--s-1) var(--s-3);
+    border-radius: var(--r-2);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+}

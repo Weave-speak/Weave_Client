@@ -55,6 +55,7 @@ export const SECTIONS = [
             { id: 'admin-channels', label: 'Channels', icon: 'speaker' },
             { id: 'admin-invites', label: 'Invite codes', icon: 'plus' },
             { id: 'admin-sounds', label: 'Sounds', icon: 'speaker' },
+            { id: 'admin-themes', label: 'Themes', icon: 'image' },
             { id: 'admin-bubbles', label: 'Bubbles', icon: 'bubbles' },
             { id: 'admin-bugs', label: 'Bug reports', icon: 'doc' },
             { id: 'admin-settings', label: 'Server settings', icon: 'gear' },
@@ -642,7 +643,7 @@ export function voicePanel({
 `;
 }
 
-export function appearancePanel({ prefs = {} } = {}) {
+export function appearancePanel({ prefs = {}, themes = '' } = {}) {
     return `
     <h2 class="panel-title">Appearance</h2>
     <p class="panel-lead">How Weave looks on this device.</p>
@@ -665,7 +666,7 @@ export function appearancePanel({ prefs = {} } = {}) {
         note: 'Also follows your system "reduce motion" setting.',
     })}
 
-    ${notYet('Themes', 'Weave has one palette at the moment. A light theme is a later piece of work.')}`;
+    ${themes || notYet('Themes', 'Themes need a newer server.')}`;
 }
 
 /**

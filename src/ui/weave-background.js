@@ -22,6 +22,7 @@
 //     while it fades, then retires.
 
 import { createFrameGate } from './frame-gate.js';
+import { hsl } from './loom.js';
 
 /** Pace in phase-radians per second, before `paceScale`. */
 const PACE_IDLE = 0.10;   // a silent room still drifts, very slowly
@@ -133,7 +134,7 @@ export class WeaveBackground {
         }
     }
 
-    _hsl(h, s, l, a) { return a == null ? `hsl(${h},${s}%,${l}%)` : `hsla(${h},${s}%,${l}%,${a})`; }
+    _hsl(h, s, l, a) { return hsl(h, s, l, a); }
 
     _resize() {
         const c = this.canvas;

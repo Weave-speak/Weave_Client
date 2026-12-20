@@ -30,7 +30,7 @@ export function connection({ state = 'connecting', rttMs = null, codec = null, b
     if (state === 'live' && codec) parts.push(bitrateKbps ? `${esc(codec)} ${esc(bitrateKbps)} kb/s` : esc(codec));
 
     return `
-    <span class="conn-pill" data-state="${esc(state)}" role="status">
+    <span class="conn-pill" data-part="connection" data-state="${esc(state)}" role="status">
       <span class="conn-dot" aria-hidden="true"></span>
       <span>${esc(words[state] ?? words.connecting)}</span>
       ${parts.map((p) => `<span class="conn-sep" aria-hidden="true">·</span><span>${p}</span>`).join('')}
@@ -40,13 +40,13 @@ export function connection({ state = 'connecting', rttMs = null, codec = null, b
 export function shell(state = {}) {
     const room = state.room ?? {};
     return `
-    <div class="app-shell">
-      <header class="titlebar">
-        <span class="app-chip" aria-hidden="true">${icons.weave}</span>
-        <span class="titlebar-word">Weave</span>
+    <div class="app-shell" data-part="app-shell">
+      <header class="titlebar" data-part="titlebar">
+        <span class="app-chip" data-part="logo" aria-hidden="true">${icons.weave}</span>
+        <span class="titlebar-word" data-part="app-name">Weave</span>
         ${connection(state.connection)}
         <span class="titlebar-spacer"></span>
-        <button type="button" class="icon-btn" data-open-settings
+        <button type="button" class="icon-btn" data-part="btn-settings" data-open-settings
                 title="Settings" aria-label="Settings">${icons.gear}</button>
       </header>
 
@@ -57,5 +57,8 @@ export function shell(state = {}) {
         ${sidebar({ server: state.server, rooms: state.rooms, me: state.me })}
         ${timeline({ room, items: state.items, typing: state.typing, voice: state.voice })}
       </div>
+
+      <!-- Where a skin's widgets draw. Hidden unless a skin's layout gives it a place. -->
+      <div class="skin-widget-slot" data-part="widget"></div>
     </div>`;
 }

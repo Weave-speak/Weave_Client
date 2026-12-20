@@ -29,7 +29,6 @@ behind the `profile` and `profile.display-name` features.)
 | Control | Why |
 |---|---|
 | **Desktop notifications** | The Notifications screen has the message sounds; pop-ups outside the window do not exist yet. Unread and mention state is server-side now, so this is purely a client piece of work. |
-| **Themes** | One palette, defined in `src/styles/tokens.css`. A light theme is a later piece of work; the token layer is what will make it cheap. |
 
 ## What does work
 

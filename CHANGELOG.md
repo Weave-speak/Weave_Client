@@ -9,7 +9,16 @@ written for the people using it rather than for the people building it.
 
 ## [Unreleased]
 
+## [0.1.83] - 2026-12-20
+
 ### Added
+- **Themes.** Settings → Appearance now lists the themes your server offers. Download one,
+  apply it, delete it; Weave's own look is always there. One choice for the whole app. If you
+  have not picked one, the server's default is used and kept up to date. Skins can rearrange
+  the window, so if one ever goes wrong, hold **Shift** while Weave starts, or press
+  **Ctrl+Shift+0**, to get Weave's own look back for that session. Server administrators get
+  a Themes page to add, remove and choose the default. Needs Weave Server with the `themes`
+  module, which is on by default from Weave Server 0.1.47.
 - **Weave in a browser.** The web version is now served by Weave Server 0.1.45 and later, at
   the server's own address, with nothing to install. An invite link can be continued there,
   with the code already filled in.

@@ -24,8 +24,15 @@ import { displayAddress } from './server/address.js';
 import { readPrefs } from './settings/index.js';
 import { JoinBackground } from './ui/join-background.js';
 import { $, html, safe } from './ui/dom.js';
+import { bootTheme, createThemes } from './theme/index.js';
+import { showThemeNotice } from './theme/notice.js';
 
 const app = $('#app');
+
+// The chosen skin, before anything is drawn: its stylesheet is cached on this device, so the
+// first paint is already in it. Also where the two ways out of a broken skin are listened
+// for — Shift held at launch, or Ctrl+Shift+0 — for as long as the app is open.
+bootTheme();
 
 /**
  * The strings behind the sign-in card.
@@ -204,6 +211,11 @@ async function enterRoom({ api, user, token, server, autoJoin = true }) {
     authBackground?.destroy();
     authBackground = null;
 
+    // Themes for this server: its list, its default, and keeping the chosen skin current.
+    const themes = createThemes({
+        api, server, features, isAdmin: Boolean(user?.isAdmin), onNotice: showThemeNotice,
+    });
+
     app.innerHTML = '';
     room = createRoom({
         mount: app,
@@ -213,6 +225,7 @@ async function enterRoom({ api, user, token, server, autoJoin = true }) {
         server,
         // What this server actually has switched on, learned moments ago.
         features,
+        themes,
         onSignedOut(detail) {
             room.destroy();
             boot(detail?.notice ?? null);
@@ -220,6 +233,8 @@ async function enterRoom({ api, user, token, server, autoJoin = true }) {
     });
 
     room.start().then(() => {
+        // After the shell exists: the protected-controls check needs real buttons to measure.
+        themes.sync().then(() => themes.verifyNow()).catch(() => {});
         // After an update, once, over the room it describes. Its own failure is never the
         // room's: a broken notes dialog must not turn into "could not open the room".
         try { showWhatsNewIfUpdated(); } catch { /* the notes are a courtesy */ }

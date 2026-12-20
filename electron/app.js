@@ -36,6 +36,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { contextMenuItems } from './context-menu.js';
 import { updateSkipReason } from './update-support.js';
 import { fitBounds, minimumSizeFor } from './window-fit.js';
+import { cleanChrome } from './chrome.js';
+import { readFileSync } from 'node:fs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const isDev = !app.isPackaged;
@@ -113,24 +115,34 @@ function serveRenderer() {
 
 let win = null;
 
+// The skin's window colours, kept beside the app's other small files. Read synchronously:
+// the window needs them before it exists, and the file is a few dozen bytes.
+const chromeFile = () => join(app.getPath('userData'), 'window-chrome.json');
+function savedChrome() {
+    try { return cleanChrome(JSON.parse(readFileSync(chromeFile(), 'utf8'))); } catch { return cleanChrome(null); }
+}
+
 function createWindow() {
     // The launch maximizes, but these are the bounds a restore goes back to — and a fixed
     // 1280×820 is taller than a 1366×768 laptop at 125%, so un-maximizing there put the
     // bottom of the window off the screen before it had been moved at all.
     const { workArea } = screen.getPrimaryDisplay();
     const minimum = minimumSizeFor(workArea);
+    // The colours the last skin asked for, so a light skin does not open on a dark flash.
+    const chrome = savedChrome();
+    nativeTheme.themeSource = chrome.scheme;
     win = new BrowserWindow({
         width: Math.min(1280, workArea.width),
         height: Math.min(820, workArea.height),
         minWidth: minimum.width,
         minHeight: minimum.height,
         show: false,
-        backgroundColor: '#08070f',      // matches --bg-void, so there is no white flash
+        backgroundColor: chrome.background,      // matches --bg-void, so there is no white flash
         titleBarStyle: 'hidden',
         // Native window controls drawn over our own title bar. Custom buttons would have to
         // reimplement snap layouts, high contrast and the accessibility tree, and would get
         // all three subtly wrong.
-        titleBarOverlay: { color: '#08070f', symbolColor: '#9691b0', height: 46 },
+        titleBarOverlay: { color: chrome.background, symbolColor: chrome.symbols, height: 46 },
         webPreferences: {
             preload: join(here, 'preload.cjs'),
             contextIsolation: true,
@@ -627,6 +639,19 @@ function registerBridge() {
     // For a renderer that mounted after the last change; the pushes cover the rest.
     ipcMain.handle('weave:window.state', () => windowState());
 
+    // A skin's window colours. Applied now and remembered for the next launch; three
+    // checked values, so nothing the page sends reaches the system unexamined.
+    ipcMain.handle('weave:theme.setChrome', async (_e, input) => {
+        const chrome = cleanChrome(input);
+        nativeTheme.themeSource = chrome.scheme;
+        if (win && !win.isDestroyed()) {
+            win.setBackgroundColor(chrome.background);
+            try { win.setTitleBarOverlay({ color: chrome.background, symbolColor: chrome.symbols, height: 46 }); } catch { /* not every platform has one */ }
+        }
+        await writeFile(chromeFile(), JSON.stringify(chrome)).catch(() => {});
+        return true;
+    });
+
     ipcMain.handle('weave:app.info', () => ({
         version: app.getVersion(),
         platform: process.platform,
@@ -780,7 +805,7 @@ if (!app.requestSingleInstanceLock()) {
         win.focus();
     });
 
-    nativeTheme.themeSource = 'dark';
+    nativeTheme.themeSource = savedChrome().scheme;
 
     // ── weave:// deep links ──────────────────────────────────────────────────
     // The invite page's "Open in Weave" button. Registration is per-user (HKCU), so it

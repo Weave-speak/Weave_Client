@@ -21,7 +21,7 @@ const UNREAD_CAP = 99;
 function occupant(person, me) {
     const isSelf = person.username === me?.username;
     return `
-      <li class="room-person${isSelf ? ' is-self' : ''}" data-person="${esc(person.username)}">
+      <li class="room-person${isSelf ? ' is-self' : ''}" data-part="member" data-person="${esc(person.username)}">
         ${/* The dot is on here now that it carries information. It was off while presence
               could only mean "connected" — and everybody listed under a room is connected
               by definition, so it said nothing. A DECLARED status is the opposite: it is
@@ -69,7 +69,7 @@ function roomItem(room, me) {
 
     const lockedOut = room.private && !room.member;
     return `
-    <li class="room-item${room.current ? ' current' : ''}${room.occupied && !room.current ? ' occupied' : ''}${lockedOut ? ' locked' : ''}" data-room="${esc(room.id)}">
+    <li data-part="channel" class="room-item${room.current ? ' current' : ''}${room.occupied && !room.current ? ' occupied' : ''}${lockedOut ? ' locked' : ''}" data-room="${esc(room.id)}">
       <div class="room-line">
         <button type="button" class="room-row" data-open="${esc(room.id)}"
                 ${lockedOut ? 'aria-disabled="true" title="Private — a member has to add you"' : ''}
@@ -116,7 +116,7 @@ function people(occupants, me, standing) {
     const rows = `<ul class="room-people${standing ? ' loom-anchors' : ''}">${occupants.map((p) => occupant(p, me)).join('')}</ul>`;
     if (!standing) return rows;
     return `
-      <div class="loom" data-loom>
+      <div class="loom" data-part="loom" data-loom>
         ${rows}
         <div class="loom-canvas-wrap"></div>
       </div>`;
@@ -126,7 +126,7 @@ function people(occupants, me, standing) {
 export const roomGroups = (rooms, me) => groupRooms(rooms).map((g) => group(g, me)).join('');
 
 const group = (g, me) => `
-  <section class="room-group">
+  <section class="room-group" data-part="room-group">
     <h3 class="room-group-head">
       <span class="room-group-caret" aria-hidden="true">▾</span>${esc(g.label)}
     </h3>
@@ -216,9 +216,9 @@ export function selfBar(me = {}) {
     const where = !inRoom ? 'Not in a room'
         : me.activity ? `${me.activity} · ${me.roomName}` : me.roomName;
     return `
-    <footer class="self-bar">
+    <footer class="self-bar" data-part="controls">
       ${selfMenu(me)}
-      <button type="button" class="self-id" data-self-menu aria-haspopup="menu"
+      <button type="button" class="self-id" data-part="self-id" data-self-menu aria-haspopup="menu"
               aria-expanded="false" aria-label="Your status, profile and preferences">
         ${avatar({ ...me, presence: me.status ?? 'online' })}
         <span class="self-text">
@@ -229,36 +229,36 @@ export function selfBar(me = {}) {
       <span class="self-rule" aria-hidden="true"></span>
       <span class="self-actions">
         ${me.forceMuted ? `
-        <button type="button" class="round-btn on forced" data-toggle-mic disabled
+        <button type="button" class="round-btn on forced" data-part="btn-mute" data-toggle-mic disabled
                 title="An administrator muted you${me.forceMutedUntil ? ` until ${untilClock(me.forceMutedUntil)}` : ''}"
                 aria-label="An administrator has muted your microphone">
           ${icons.micOff}
         </button>` : me.pttOn ? `
-        <button type="button" class="round-btn ptt" data-toggle-mic disabled
+        <button type="button" class="round-btn ptt" data-part="btn-mute" data-toggle-mic disabled
                 title="Push-to-talk is on — hold your key to speak"
                 aria-label="Microphone is controlled by push-to-talk">
           ${icons.mic}
         </button>` : `
-        <button type="button" class="round-btn${me.muted ? ' on' : ''}" data-toggle-mic
+        <button type="button" class="round-btn${me.muted ? ' on' : ''}" data-part="btn-mute" data-toggle-mic
                 aria-pressed="${me.muted ? 'true' : 'false'}"
                 title="${me.muted ? 'Unmute' : 'Mute'}"
                 aria-label="${me.muted ? 'Unmute your microphone' : 'Mute your microphone'}">
           ${me.muted ? icons.micOff : icons.mic}
         </button>`}
-        <button type="button" class="round-btn${me.deafened ? ' on' : ''}" data-toggle-audio
+        <button type="button" class="round-btn${me.deafened ? ' on' : ''}" data-part="btn-deafen" data-toggle-audio
                 aria-pressed="${me.deafened ? 'true' : 'false'}"
                 title="${me.deafened ? 'Undeafen' : 'Deafen'}"
                 aria-label="${me.deafened ? 'Turn sound back on' : 'Turn all sound off'}">
           ${me.deafened ? icons.speakerOff : icons.headphones}
         </button>
-        <button type="button" class="round-btn media-btn" id="camBtn" data-toggle-cam hidden
+        <button type="button" class="round-btn media-btn" id="camBtn" data-part="btn-camera" data-toggle-cam hidden
                 title="Turn your camera on" aria-label="Turn your camera on"
                 aria-pressed="false">${icons.camera}</button>
-        <button type="button" class="round-btn media-btn" id="screenBtn" data-toggle-screen hidden
+        <button type="button" class="round-btn media-btn" id="screenBtn" data-part="btn-share" data-toggle-screen hidden
                 title="Share your screen" aria-label="Share your screen"
                 aria-pressed="false">${icons.screen}</button>
         ${inRoom ? `
-        <button type="button" class="round-btn leave" data-leave
+        <button type="button" class="round-btn leave" data-part="btn-leave" data-leave
                 title="Leave the room" aria-label="Leave the room">${icons.power}</button>` : ''}
       </span>
     </footer>`;
@@ -266,17 +266,17 @@ export function selfBar(me = {}) {
 
 export function sidebar({ server = {}, rooms = [], me = {} } = {}) {
     return `
-    <div class="sidebar">
-      <header class="sidebar-head">
-        <h2 class="sidebar-title">${esc(server.name ?? 'Weave')}</h2>
+    <div class="sidebar" data-part="sidebar">
+      <header class="sidebar-head" data-part="server">
+        <h2 class="sidebar-title" data-part="server-name">${esc(server.name ?? 'Weave')}</h2>
         ${(server.memberCount ?? 0) > 0
         ? `<span class="pill-count" title="${esc(server.memberCount)} members">${esc(server.memberCount)}</span>`
         : ''}
-        <button type="button" class="icon-btn" data-browse-rooms
+        <button type="button" class="icon-btn" data-part="btn-browse" data-browse-rooms
                 title="Where is everyone?" aria-label="Browse rooms">${icons.weave}</button>
       </header>
 
-      <div class="sidebar-search">
+      <div class="sidebar-search" data-part="search">
         <div class="search-box">
           ${icons.search}
           <input type="search" id="roomSearch" placeholder="Search rooms &amp; people"
@@ -284,7 +284,7 @@ export function sidebar({ server = {}, rooms = [], me = {} } = {}) {
         </div>
       </div>
 
-      <div class="room-scroll" id="roomScroll">${roomGroups(rooms, me)}</div>
+      <div class="room-scroll" id="roomScroll" data-part="rooms">${roomGroups(rooms, me)}</div>
 
       <div id="selfBarSlot">${selfBar(me)}</div>
     </div>`;

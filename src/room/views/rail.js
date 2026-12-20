@@ -22,7 +22,7 @@ function dmTile(person) {
     const label = person.unread ? `${name}, ${person.unread} unread` : name;
     return `
       <button type="button"
-              class="rail-item${person.current ? ' current' : ''}"
+              class="rail-item${person.current ? ' current' : ''}" data-part="rail-item"
               style="--av: hsl(${hue}, 55%, 40%)"
               data-dm="${esc(person.id ?? person.username)}"
               title="${esc(name)}"
@@ -35,7 +35,7 @@ function dmTile(person) {
 
 export function rail({ dms = [], inRoom = true } = {}) {
     return `
-    <nav class="rail" aria-label="Direct messages">
+    <nav class="rail" data-part="rail" aria-label="Direct messages">
       <button type="button" class="rail-item home${inRoom ? ' current' : ''}"
               data-home aria-label="Back to rooms"
               ${inRoom ? 'aria-current="true"' : ''}>${icons.weave}</button>

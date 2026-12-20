@@ -32,6 +32,7 @@
 // that column. A face and the string that belongs to it must line up.
 
 import { createFrameGate } from './frame-gate.js';
+import { CANVAS_DEFAULTS, canvasTheme, shade } from '../theme/canvas.js';
 
 /** The modes, in the order they are offered. Shared with the settings panel. */
 export const LOOM_MODES = Object.freeze(['cloth', 'harp', 'web']);
@@ -45,8 +46,10 @@ const SEGMENTS = 46;
 // that is not coloured by a person, so it takes the app's own palette. These are the hues
 // of --gold-rgb and --accent in tokens.css. They live here as numbers because the canvas
 // draws in HSL and cannot read a CSS variable; if either token moves, move these with it.
-export const HUE_WARP = 37;    // --gold-rgb: 224 163 62
-const HUE_WEB = 258;    // --accent: #8b5cf6
+//
+// A skin can recolour them: the live values are in theme/canvas.js, and these constants are
+// the built-in defaults they start from.
+export const HUE_WARP = CANVAS_DEFAULTS.warpHue;    // --gold-rgb: 224 163 62
 
 /** Below this a voice is not active enough to braid with anybody. */
 const BRAID_AT = 0.2;
@@ -165,7 +168,7 @@ export class LoomRenderer {
         this._lit.clear();
     }
 
-    _hsl(h, s, l, a) { return a == null ? `hsl(${h},${s}%,${l}%)` : `hsla(${h},${s}%,${l}%,${a})`; }
+    _hsl(h, s, l, a) { return hsl(h, s, l, a); }
 
     _resize(rows) {
         const c = this.canvas;
@@ -269,16 +272,16 @@ export class LoomRenderer {
             ctx.lineWidth = 1;
             for (let x = x0 + step * 0.5; x < x1; x += step) {
                 const dx = 2.2 * Math.sin(t * 0.3 + x * 0.05);
-                ctx.strokeStyle = this._hsl(HUE_WARP, 55, 52, 0.10);
+                ctx.strokeStyle = this._hsl(canvasTheme.warpHue, 55, 52, 0.10);
                 ctx.beginPath(); ctx.moveTo(x + dx, 0); ctx.lineTo(x + dx, h); ctx.stroke();
             }
         } else if (this.mode === 'harp') {
-            ctx.strokeStyle = this._hsl(HUE_WARP, 45, 55, 0.16);
+            ctx.strokeStyle = this._hsl(canvasTheme.warpHue, 45, 55, 0.16);
             ctx.lineWidth = 1.4;
             ctx.beginPath(); ctx.moveTo(x0, 6); ctx.lineTo(x0, h - 6); ctx.stroke();
             ctx.beginPath(); ctx.moveTo(x1, 6); ctx.lineTo(x1, h - 6); ctx.stroke();
         } else if (this.mode === 'web') {
-            ctx.strokeStyle = this._hsl(HUE_WEB, 40, 55, 0.06);
+            ctx.strokeStyle = this._hsl(canvasTheme.webHue, 40, 55, 0.06);
             ctx.lineWidth = 1;
             for (let i = 0; i < 5; i++) {
                 const yy = (i + 0.5) / 5 * h;
@@ -301,7 +304,7 @@ export class LoomRenderer {
                     const tx = (x - x0) / (x1 - x0);
                     const dx = 2.2 * Math.sin(t * 0.3 + x * 0.05);
                     const yy = m.y + (m.offFn ? m.offFn(tx) : 0) - this._disp(tx, m.amp, m.v.freq, t, true);
-                    ctx.strokeStyle = this._hsl(HUE_WARP, 60, 56, 0.34);
+                    ctx.strokeStyle = this._hsl(canvasTheme.warpHue, 60, 56, 0.34);
                     ctx.lineWidth = 2.4;
                     ctx.beginPath();
                     ctx.moveTo(x + dx, yy - rowH * 0.28);
@@ -480,7 +483,11 @@ export function drawString(ctx, { x0, x1, y, voice: v, rowH, t, harm = true, off
     return { amp };
 }
 
-export const hsl = (h, s, l, a) => (a == null ? `hsl(${h},${s}%,${l}%)` : `hsla(${h},${s}%,${l}%,${a})`);
+/** An HSL colour, after the active skin's lightness shift (none by default). */
+export const hsl = (h, s, l, a) => {
+    const L = shade(l);
+    return a == null ? `hsl(${h},${s}%,${L}%)` : `hsla(${h},${s}%,${L}%,${a})`;
+};
 
 /** Trace a polyline that has already been computed. */
 function trace(ctx, pts) {

@@ -13,7 +13,7 @@ import { initials, avatar } from './parts.js';
 const BADGE_CAP = 99;
 
 const badge = (n) => (n > 0
-    ? `<span class="rail-badge" aria-label="${esc(n)} unread">${n > BADGE_CAP ? `${BADGE_CAP}+` : esc(n)}</span>`
+    ? `<span class="rail-badge" data-part="badge" aria-label="${esc(n)} unread">${n > BADGE_CAP ? `${BADGE_CAP}+` : esc(n)}</span>`
     : '');
 
 function dmTile(person) {

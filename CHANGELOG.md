@@ -9,6 +9,13 @@ written for the people using it rather than for the people building it.
 
 ## [Unreleased]
 
+## [0.1.84] - 2026-12-21
+
+### Added
+- **More for themes to dress up.** A theme can now restyle the bubbles that drift over the
+  chat, and the unread counts. It also knows which way each bubble is drifting, so anything
+  it draws in front of a bubble faces the right way and turns round when the bubble bounces.
+
 ## [0.1.83] - 2026-12-20
 
 ### Added

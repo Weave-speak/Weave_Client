@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { stepBubbles, clampBubble, randomVelocity, BUBBLE_RADIUS } from '../src/ui/bubbles.js';
+import { stepBubbles, clampBubble, randomVelocity, headingOf, BUBBLE_RADIUS } from '../src/ui/bubbles.js';
 import {
     emptyBubbles, loadBubbles, applyBubbleFrame, setBubbleMessages, markBubbleRead, anyUnread,
 } from '../src/room/bubble-store.js';
@@ -57,6 +57,18 @@ test('drift is unhurried, and a resize pulls a bubble back into view', () => {
     const b = clampBubble(ball(900, -40), 400, 300);
     assert.equal(b.x, 400 - BUBBLE_RADIUS);
     assert.equal(b.y, BUBBLE_RADIUS);
+});
+
+test('a bubble says which way it is drifting, and keeps saying it while held', () => {
+    assert.equal(headingOf(-3), 'left');
+    assert.equal(headingOf(4, 'left'), 'right');
+    // Picked up (speed zeroed) or drifting straight down: nothing to turn round for.
+    assert.equal(headingOf(0, 'left'), 'left');
+    assert.equal(headingOf(0), null);
+
+    const b = ball(390, 100, 20, 0);
+    stepBubbles([b], 400, 300, 1);
+    assert.equal(headingOf(b.vx, 'right'), 'left', 'turned round at the edge');
 });
 
 /* ── what the client knows ────────────────────────────────────────────────── */

@@ -6,7 +6,7 @@ a protocol needs clients, and nobody should have to open-source their app to tal
 Weave server. One source tree, three builds — browser (`npm run build`), Electron desktop
 (`npm run build:desktop`), and the guided phone app (`npm run build:guided`, below).
 
-Current release: **0.1.83**. Windows installers are published to GitHub Releases, unsigned,
+Current release: **0.1.84**. Windows installers are published to GitHub Releases, unsigned,
 so SmartScreen warns until a certificate exists.
 
 ## Commands
@@ -41,7 +41,8 @@ src/               the app — shared by both builds
 
 test/              36 files, plain `node --test`
 scripts/           ensure-release · finish-release · predict-delta · make-installer-art
-dev/               component sandboxes (shell.html, background.html, loom.html, fixtures.js)
+dev/               component sandboxes (shell.html, background.html, loom.html, fixtures.js;
+                   skin.html applies a .weaveskin, as a server serves it, to the shell)
 docs/releasing.md  the four rules that silently break delta updates — READ before releasing
 dist-electron/     build output. Generated. Never edit.
 ```

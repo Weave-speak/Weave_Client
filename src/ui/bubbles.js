@@ -73,6 +73,20 @@ export function stepBubbles(list, w, h, dt) {
     return list;
 }
 
+/**
+ * Which way a bubble is going, for a skin that draws something in front of it — a team of
+ * reindeer, say — and has to know which side "in front" is. Only left or right: a skin can
+ * flip a picture, and a finer heading would turn it round on every glancing collision.
+ *
+ * A bubble that is held, or drifting straight up or down, keeps the heading it had, so a
+ * picture does not flip just because somebody picked the bubble up.
+ */
+export function headingOf(vx, previous = null) {
+    if (vx < 0) return 'left';
+    if (vx > 0) return 'right';
+    return previous;
+}
+
 /** Keep a bubble inside the field — after a resize, or while it is being dragged. */
 export function clampBubble(b, w, h) {
     b.x = Math.min(Math.max(b.r, b.x), Math.max(b.r, w - b.r));
@@ -132,6 +146,7 @@ export class BubblesField {
         el.type = 'button';
         el.className = 'bubble bubble-enter';
         el.dataset.bubble = id;
+        el.dataset.part = 'bubble';
         el.setAttribute('aria-label', name ? `Bubble: ${name}` : 'Bubble');
         el.style.width = el.style.height = `${r * 2}px`;
         const face = document.createElement('span');
@@ -148,6 +163,7 @@ export class BubblesField {
             x: r + Math.random() * Math.max(1, w - r * 2),
             y: r + Math.random() * Math.max(1, h - r * 2),
             ...randomVelocity(),
+            heading: null,
             dragging: false, moved: false, pointerId: null, startX: 0, startY: 0,
         };
         this.bubbles.set(id, b);
@@ -189,6 +205,13 @@ export class BubblesField {
         b.el.style.transform = `translate3d(${(b.x - b.r).toFixed(1)}px, ${(b.y - b.r).toFixed(1)}px, 0)`;
         // The name folds out towards whichever side has room.
         b.el.classList.toggle('label-left', b.x > (this.layer.clientWidth || 0) / 2);
+        // Written only when it changes: this runs for every bubble on every frame, and an
+        // attribute write restyles whatever a skin hangs off it.
+        const heading = headingOf(b.vx, b.heading);
+        if (heading !== b.heading) {
+            b.heading = heading;
+            b.el.dataset.heading = heading;
+        }
     }
 
     clampAll() {

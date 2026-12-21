@@ -56,7 +56,7 @@ function roomCount(room) {
                     </span>`;
         }
         return n
-            ? `<span class="room-unread" aria-label="${esc(n)} unread">${n > UNREAD_CAP ? `${UNREAD_CAP}+` : esc(n)}</span>`
+            ? `<span class="room-unread" data-part="badge" aria-label="${esc(n)} unread">${n > UNREAD_CAP ? `${UNREAD_CAP}+` : esc(n)}</span>`
             : '';
     }
     const here = (room.occupants ?? []).length;

@@ -9,12 +9,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
 
-import { validateManifest, checkLayout, PROTECTED_PARTS, REGIONS, swatchOf } from '../src/theme/schema.js';
+import { validateManifest, checkLayout, PARTS, PROTECTED_PARTS, REGIONS, swatchOf } from '../src/theme/schema.js';
 import { cleanSvg } from '../src/theme/svg.js';
 import { compilePack, checkSkinCss, layoutCss, guardCss, chromeOf, REGION_SELECTORS } from '../src/theme/compile.js';
 import { openPack, PackError } from '../src/theme/pack.js';
 import { canvasTheme, setCanvasTheme, resetCanvasTheme, shade } from '../src/theme/canvas.js';
 import { selfBar, sidebar } from '../src/room/views/sidebar.js';
+import { rail } from '../src/room/views/rail.js';
 import { shell } from '../src/room/shell.js';
 import { themesSection, adminThemesPanel } from '../src/settings/themes.js';
 import { cleanChrome } from '../electron/chrome.js';
@@ -31,6 +32,13 @@ test('every protected part is on the screen the views draw', () => {
         if (part === 'btn-share' || part === 'btn-camera' || part === 'btn-leave') continue; // drawn only in a call
         assert.match(markup, new RegExp(`data-part="${part}"`), part);
     }
+});
+
+test('unread counts and bubbles are parts a skin can find', () => {
+    assert.ok('bubble' in PARTS && 'badge' in PARTS);
+    assert.match(rail({ dms: [{ id: 'd', username: 'a', unread: 3 }] }), /class="rail-badge" data-part="badge"/);
+    const rooms = [{ id: 'c', name: 'notes', kind: 'text', unread: 2 }];
+    assert.match(sidebar({ server: { name: 'S' }, rooms, me: { username: 'a' } }), /class="room-unread" data-part="badge"/);
 });
 
 test('every region has a selector, and the shell has a widget slot', () => {

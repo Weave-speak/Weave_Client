@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Weave — skin harness</title>
+</head>
+<body>
+<div id="app"></div>
+
+<script type="module">
+// A skin pack on the shell harness. Development only; vite bundles index.html alone.
+//
+// The pack goes through the same code the app uses — openPack, compilePack, applySkin and
+// the protected-parts check — so a pack that looks right here was also accepted by the
+// client's second look. What this page adds is only what a static render lacks: bubbles
+// drifting over the timeline (with an unread one), somebody speaking in turn, and a readout
+// of what the client thought of the pack.
+//
+// Pick a .weaveskin with the file input, or drop one anywhere on the page.
+import '../src/styles.css';
+import { shell } from '../src/room/shell.js';
+import { html } from '../src/ui/dom.js';
+import { WeaveBackground } from '../src/ui/weave-background.js';
+import { BubblesField } from '../src/ui/bubbles.js';
+import { userHue } from '../src/ui/hue.js';
+import { openPack } from '../src/theme/pack.js';
+import { compilePack } from '../src/theme/compile.js';
+import { applySkin, removeSkin, protectedProblems } from '../src/theme/apply.js';
+import { bootTheme } from '../src/theme/index.js';
+import { state } from './fixtures.js';
+
+const app = document.getElementById('app');
+app.innerHTML = '';
+app.append(html(shell(state)));
+// Ctrl+Shift+0 and Shift-at-start, exactly as in the app.
+bootTheme();
+
+const here = state.rooms.find((r) => r.current)?.occupants ?? [];
+new WeaveBackground(document.getElementById('roomBg'), {
+    getState: () => ({ participants: here.map((p) => ({ id: p.username, hue: userHue(p.username) })), noise: 0.25 }),
+}).start();
+
+// ── bubbles ────────────────────────────────────────────────────────────────
+/** A stand-in photo: the bubble's initials on a colour, as an object URL like the real ones. */
+async function face(text, hue) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 96;
+    const g = c.getContext('2d');
+    g.fillStyle = `hsl(${hue} 45% 34%)`;
+    g.fillRect(0, 0, 96, 96);
+    g.fillStyle = '#fff';
+    g.font = '700 34px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 48, 50);
+    const blob = await new Promise((done) => c.toBlob(done));
+    return URL.createObjectURL(blob);
+}
+
+const field = new BubblesField(document.getElementById('bubblesLayer'), { onOpen: (id) => status(`opened ${id}`) });
+const bubbles = [
+    ['book', 'Book club', 'BC', 150, false],
+    ['film', 'Film night', 'FN', 330, false],
+    ['gifts', 'Gift exchange', 'GX', 30, true],
+];
+for (const [id, name, initials, hue, unread] of bubbles) {
+    field.spawn(id, { name, photoUrl: await face(initials, hue), unread });
+}
+field.setMoving(true);
+
+// ── somebody speaking, in turn, as paintSpeaking() would mark them ────────
+let turn = 0;
+setInterval(() => {
+    const people = [...document.querySelectorAll('.room-person[data-person]')];
+    people.forEach((el, i) => el.classList.toggle('speaking', i === turn % Math.max(1, people.length)));
+    turn++;
+}, 1800);
+
+// ── the pack ───────────────────────────────────────────────────────────────
+const tools = document.createElement('div');
+tools.style.cssText = `position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:900;display:flex;
+  gap:10px;align-items:center;max-width:94vw;background:#111;border:1px solid #444;border-radius:10px;
+  padding:6px 12px;font:12px system-ui,sans-serif;color:#ddd;box-shadow:0 8px 24px rgba(0,0,0,.5)`;
+tools.innerHTML = `
+  <input id="pack" type="file" accept=".weaveskin,.zip" aria-label="Skin pack">
+  <select id="shape" aria-label="App shape"><option>desktop</option><option>phone</option></select>
+  <button id="off" type="button">Built-in look</button>
+  <span id="status" style="max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>`;
+document.body.append(tools);
+const status = (text) => { document.getElementById('status').textContent = text; };
+
+let lastBytes = null;
+async function apply(bytes) {
+    lastBytes = bytes;
+    try {
+        const pack = openPack(bytes);
+        const compiled = compilePack(pack, { app: document.getElementById('shape').value });
+        if (!compiled.ok) { removeSkin(); status(`refused: ${compiled.problems.join('; ')}`); return; }
+        applySkin(compiled, pack, { key: `dev|${compiled.id}` });
+        // Two frames and a moment, as the app waits, then the check that takes a skin off.
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => {
+            const problems = protectedProblems();
+            const warn = compiled.warnings.length ? ` · warnings: ${compiled.warnings.join('; ')}` : '';
+            status(`${compiled.name}: ${problems?.length ? `HID ${problems.join(', ')}` : 'protected parts usable'}${warn}`);
+            window.__skinCheck = { name: compiled.name, problems, warnings: compiled.warnings };
+        }, 50)));
+    } catch (err) {
+        status(`could not open: ${err.message}`);
+    }
+}
+
+document.getElementById('pack').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await apply(new Uint8Array(await file.arrayBuffer()));
+});
+document.getElementById('shape').addEventListener('change', () => { if (lastBytes) apply(lastBytes); });
+document.getElementById('off').addEventListener('click', () => { removeSkin(); status('built-in look'); });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer?.files?.[0];
+    if (file) await apply(new Uint8Array(await file.arrayBuffer()));
+});
+status('no pack: choose a .weaveskin');
+</script>
+</body>
+</html>

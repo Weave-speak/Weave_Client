@@ -130,3 +130,10 @@ tag `vX.Y.Z`, push both, then `npm run release` with `GH_TOKEN` in the environme
 tag must be pushed explicitly: `--follow-tags` skips lightweight tags. `ensure-release.mjs`
 creates the GitHub release first, deliberately, so electron-builder's concurrent
 publishers do not each create one and split the assets across two releases sharing a tag.
+
+Or, with no PC: after the same CHANGELOG/version commit on main (no tag), run the
+**Release (Windows)** workflow (`.github/workflows/release.yml`). It builds on a GitHub
+Windows runner, runs `npm test`, checks the update delta against the last release, uploads to
+a draft and only then publishes, so the tag never exists without its assets. Run it with
+`publish: false` first after any change to how releases are built: a build machine change can
+turn every update into a full download, and that run reports it without shipping anything.

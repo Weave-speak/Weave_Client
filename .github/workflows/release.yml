@@ -1,0 +1,158 @@
+name: Release (Windows)
+
+# Builds the Windows installer on a GitHub-hosted Windows machine and publishes it as a
+# GitHub release, so a release no longer needs one particular PC to be switched on. Started
+# by hand (Actions → Release (Windows) → Run workflow) or through the API, from main only.
+#
+# It releases the version already in package.json: bump it, rename the CHANGELOG section
+# and commit first, exactly as for a release from a PC (see CLAUDE.md → Releasing).
+#
+# Order matters, and differs from `npm run release` on purpose. A pushed tag with no
+# release behind it is, to every running app, a newer version whose latest.yml 404s. So
+# nothing is tagged until everything exists: build, check, upload to a DRAFT release, then
+# publish it. GitHub creates the tag at that last step, from the commit this run built.
+#
+# publish: false (the default) builds and checks only, and keeps the installer as a run
+# artifact for a few days. Use it first whenever the build environment changes: see the
+# delta check below.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (false = build and check only)
+        type: boolean
+        default: false
+      allow_full_download:
+        description: Publish even if the update delta check fails (every user downloads the whole installer once)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    if: github.ref == 'refs/heads/main'
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Work out the version, and refuse a release that already exists
+        id: version
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $GITHUB_SHA"
+          if gh release view "$tag" --json isDraft --jq .isDraft >/tmp/draft 2>/dev/null; then
+            if [ "$(cat /tmp/draft)" = "false" ]; then
+              echo "::error::$tag is already published. Bump the version in package.json first."
+              exit 1
+            fi
+            echo "::error::A draft release for $tag already exists. Delete it on GitHub (Releases) and run this again."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::Tag $tag exists with no release. Running apps may already see it as newest; publish its release from the PC, or delete the tag, before running this."
+            exit 1
+          fi
+
+      - run: npm ci
+
+      # The same gate as a release from a PC: eslint and the full test suite, here on Windows.
+      - run: npm test
+
+      - name: Build the audio capture sidecar
+        run: npm run build:native
+
+      - name: Build and package (no publishing yet)
+        run: |
+          npm run art
+          npm run build:desktop
+          npx electron-builder --win --publish never
+
+      - name: Check the installer, its update files and the sidecar are all there
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          for f in "release/Weave-Setup-$v.exe" "release/Weave-Setup-$v.exe.blockmap" release/latest.yml; do
+            [ -s "$f" ] || { echo "::error::$f was not produced"; exit 1; }
+          done
+          grep -q "Weave-Setup-$v.exe" release/latest.yml || { echo "::error::latest.yml does not point at $v"; exit 1; }
+          cmp native/audio-capture/weave-audio-capture.exe release/win-unpacked/resources/weave-audio-capture.exe \
+            || { echo "::error::the sidecar in the installer is not the one just built"; exit 1; }
+          ls -l release/*.exe release/*.blockmap release/latest.yml
+
+      # Updates download only the blocks that changed (about 1 MB), against the blockmap of
+      # the installer already on each user's disk. A different build machine or toolchain can
+      # recompress everything, and then every user silently downloads the whole installer.
+      # The first release built here instead of on a PC is exactly that kind of change.
+      - name: Update delta against the newest published release
+        id: delta
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          prev="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          echo "Comparing with $prev"
+          mkdir -p prev
+          gh release download "$prev" --pattern '*.blockmap' --dir prev
+          if node scripts/predict-delta.mjs prev/*.blockmap "release/Weave-Setup-$v.exe.blockmap"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The update from $prev to $v would not be a small delta."
+          fi
+
+      - name: Keep the build (build-only runs)
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: weave-${{ steps.version.outputs.version }}-windows
+          path: |
+            release/Weave-Setup-*.exe
+            release/Weave-Setup-*.exe.blockmap
+            release/latest.yml
+          retention-days: 5
+
+      - name: Stop on a failed delta check
+        if: ${{ inputs.publish && steps.delta.outputs.ok != 'true' && !inputs.allow_full_download }}
+        run: |
+          echo "::error::Not publishing: the delta check failed. Re-run with allow_full_download to ship anyway."
+          exit 1
+
+      - name: Upload to a draft release, then publish it
+        if: ${{ inputs.publish }}
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          tag="${{ steps.version.outputs.tag }}"
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" --title "Weave $v" \
+            --notes "Built and published by the Release (Windows) workflow from $GITHUB_SHA." \
+            "release/Weave-Setup-$v.exe" "release/Weave-Setup-$v.exe.blockmap" release/latest.yml
+          # Flips draft to published only if all three assets uploaded, and says so.
+          node scripts/finish-release.mjs
+
+      - name: Check the published release from outside
+        if: ${{ inputs.publish }}
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          gh release view "$tag" --json isDraft,isPrerelease,assets \
+            --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\([.assets[].name] | join(", "))"'
+          [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = "false" ] || { echo "::error::$tag is still a draft"; exit 1; }
+          [ "$(gh release view "$tag" --json assets --jq '.assets | length')" = "3" ] || { echo "::error::$tag does not have exactly three assets"; exit 1; }
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || { echo "::error::$tag was not tagged"; exit 1; }

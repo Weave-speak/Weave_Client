@@ -9,19 +9,41 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    micCodecOptions, screenAudioCodecOptions, micConstraints, openMicrophoneStream, micFailureText,
+    micCodecOptions, screenAudioCodecOptions, micConstraints, needsReopen, openMicrophoneStream, micFailureText,
 } from '../src/media/audio-options.js';
 
 test('the microphone is opened with three flags and nothing else', () => {
     // sampleRate, latency and channelCount each cost something when they were tried; the
     // three processing flags are what every version people liked shipped with.
     assert.deepEqual(micConstraints({}), {
-        echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+        echoCancellation: true, noiseSuppression: false, autoGainControl: true,
     });
-    assert.deepEqual(micConstraints({ echoCancellation: false, micDevice: 'dev-1' }), {
+    assert.deepEqual(micConstraints({ noiseMode: 'standard', echoCancellation: false, micDevice: 'dev-1' }), {
         echoCancellation: false, noiseSuppression: true, autoGainControl: true,
         deviceId: { exact: 'dev-1' },
     });
+});
+
+test('the browser suppresses noise under Standard, and under Strong only when Strong cannot run', () => {
+    // Both at once took 7 dB off the voice. Neither would be worse still, so a denoiser that
+    // fails has to bring the browser's back.
+    const suppresses = (noiseMode, state) => micConstraints({ noiseMode }, state).noiseSuppression;
+    assert.equal(suppresses('strong'), false);
+    assert.equal(suppresses('strong', { denoiserFailed: true }), true);
+    assert.equal(suppresses('standard'), true);
+    assert.equal(suppresses('off'), false);
+    assert.equal(suppresses('off', { denoiserFailed: true }), false, 'off is off whatever failed');
+});
+
+test('the microphone is reopened for what an open one cannot change, and only for that', () => {
+    const before = { noiseMode: 'strong', micGain: 100 };
+    assert.equal(needsReopen(before, { ...before, noiseMode: 'standard' }), true);
+    assert.equal(needsReopen(before, { ...before, echoCancellation: false }), true);
+    assert.equal(needsReopen(before, { ...before, micDevice: 'dev-1' }), true);
+    // Strong to Off is the chain's own business, and a slider being dragged must not reopen a
+    // microphone on every step.
+    assert.equal(needsReopen(before, { ...before, noiseMode: 'off' }), false);
+    assert.equal(needsReopen(before, { ...before, micGain: 140, noiseGate: true }), false);
 });
 
 test('the microphone does not suppress its own silence', () => {
@@ -119,7 +141,7 @@ test('a chosen microphone that is there is the one opened', async () => {
 test('a chosen microphone that has gone falls back to the default, flags intact', async () => {
     const media = fakeMedia([]);
     const fellBack = [];
-    const stream = await openMicrophoneStream(micConstraints({ micDevice: 'bt-headphones', noiseSuppression: false }), {
+    const stream = await openMicrophoneStream(micConstraints({ micDevice: 'bt-headphones', noiseMode: 'off' }), {
         getUserMedia: media.getUserMedia, onFallback: (e) => fellBack.push(e.name),
     });
     assert.equal(stream.device, 'default');

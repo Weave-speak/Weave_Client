@@ -346,9 +346,10 @@ test('audio switches default to on, matching what the microphone already does', 
     // something the moment it is looked at.
     const markup = voicePanel({ prefs: {} });
     const checked = [...markup.matchAll(/data-setting="(\w+)"\s*checked/g)].map((m) => m[1]);
-    for (const key of ['noiseSuppression', 'echoCancellation', 'autoGainControl']) {
+    for (const key of ['echoCancellation', 'autoGainControl']) {
         assert.ok(checked.includes(key), `${key} should default to on`);
     }
+    assert.match(markup, /<option value="strong" selected>/, 'and noise suppression to Strong');
 });
 
 test('sound optimisation is offered and starts off', () => {
@@ -361,8 +362,9 @@ test('sound optimisation is offered and starts off', () => {
 });
 
 test('an explicit false is respected rather than treated as unset', () => {
-    const markup = voicePanel({ prefs: { noiseSuppression: false } });
-    assert.ok(!/data-setting="noiseSuppression"\s*checked/.test(markup));
+    const markup = voicePanel({ prefs: { echoCancellation: false, noiseMode: 'off' } });
+    assert.ok(!/data-setting="echoCancellation"\s*checked/.test(markup));
+    assert.match(markup, /<option value="off" selected>/);
 });
 
 test('microphone selection explains its absence rather than showing an empty list', () => {
@@ -597,6 +599,36 @@ test('a stored share choice is the one that comes back', async () => {
     assert.equal(prefs.shareContent, 'text');
     assert.equal(prefs.micGain, 160, 'input gain is not silently reset to unity');
     assert.equal(prefs.noiseGate, true, 'a gate the user switched on stays on');
+});
+
+test('somebody who had switched noise suppression off does not find it on, and stronger', async () => {
+    const map = new Map();
+    globalThis.localStorage = {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(k, String(v)),
+        removeItem: (k) => map.delete(k),
+    };
+    const { readPrefs } = await import('../src/settings/index.js');
+    const { settingsFor } = await import('../src/server/store.js');
+    assert.equal(readPrefs('fresh').noiseMode, 'strong', 'nobody chose, so the default');
+
+    settingsFor('left-on').set('noiseSuppression', true);
+    assert.equal(readPrefs('left-on').noiseMode, 'strong');
+
+    const store = settingsFor('switched-off');
+    store.set('noiseSuppression', false);
+    assert.equal(readPrefs('switched-off').noiseMode, 'off');
+    store.set('noiseMode', 'standard');
+    assert.equal(readPrefs('switched-off').noiseMode, 'standard', 'a new choice always wins');
+});
+
+test('Settings says when Strong is not what is running, and nothing otherwise', async () => {
+    const { noiseModeNote } = await import('../src/settings/panels.js');
+    assert.match(noiseModeNote('strong', { status: 'unavailable' }), /Standard/);
+    assert.equal(noiseModeNote('strong', { status: 'starting' }), '');
+    assert.equal(noiseModeNote('strong', { status: 'on' }), '');
+    assert.equal(noiseModeNote('strong', undefined), '', 'not in a call: nothing to report');
+    assert.equal(noiseModeNote('standard', { status: 'unavailable' }), '');
 });
 
 test('the old stream settings carry over to the share chooser, until a new choice is made', async () => {

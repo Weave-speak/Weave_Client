@@ -14,6 +14,7 @@
 import { esc } from '../ui/dom.js';
 import { labelFor } from '../ui/hotkey.js';
 import { LOOM_MODES } from '../ui/loom.js';
+import { DEFAULT_NOISE_MODE } from '../media/audio-options.js';
 import { icons } from '../room/icons.js';
 import { profileCard, joinedOn } from '../room/views/profile.js';
 
@@ -338,11 +339,12 @@ export function sessionsPanel({
     ${list}`;
 }
 
-const choose = ({ id, label, hint, value, options }) => `
+const choose = ({ id, label, hint, value, options, noteId }) => `
   <div class="setting">
     <label class="setting-text" for="${esc(id)}">
       <span class="setting-label">${esc(label)}</span>
       ${hint ? `<span class="setting-hint">${esc(hint)}</span>` : ''}
+      ${noteId ? `<span class="setting-note" id="${esc(noteId)}"></span>` : ''}
     </label>
     <select id="${esc(id)}" data-setting="${esc(id)}">
       ${options.map(([v, text]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(text)}</option>`).join('')}
@@ -485,6 +487,15 @@ function micDeviceOptions(chosen = '', devices = []) {
     ].join('');
 }
 
+/**
+ * What to say under the noise choice when what was chosen is not what is happening. Nothing
+ * at all the rest of the time — including while it is starting, which takes a moment.
+ */
+export function noiseModeNote(mode, denoiser = null) {
+    return mode === 'strong' && denoiser?.status === 'unavailable'
+        ? 'Strong could not start here, so Standard is being used.' : '';
+}
+
 export function voicePanel({
     prefs = {}, devices = [], cameras = [], outputs = [], features = [],
     hotkeysGlobal = false, pushToMuteStatus = null, micTest = {},
@@ -555,7 +566,7 @@ export function voicePanel({
     ${toggle({
         id: 'noiseGate',
         label: 'Noise gate',
-        hint: 'Transmit only when you are actually speaking. Watch the meter: the gate opens when the bar crosses the line.',
+        hint: 'Silences you between sentences. It cannot clean up noise while you talk — that is what Noise suppression is for. Watch the meter: the gate opens when the bar crosses the line.',
         checked: Boolean(prefs.noiseGate),
     })}
 
@@ -584,11 +595,17 @@ export function voicePanel({
         checked: Boolean(prefs.voiceOptimize),
     })}
 
-    ${toggle({
-        id: 'noiseSuppression',
+    ${choose({
+        id: 'noiseMode',
         label: 'Noise suppression',
-        hint: 'Removes keyboard clatter and fan hum before it reaches the server.',
-        checked: prefs.noiseSuppression !== false,
+        hint: 'Takes fans, hum and clatter out from behind your voice, with the noise gate on or off. Turn it off for music or an instrument.',
+        noteId: 'noiseModeNote',
+        value: prefs.noiseMode ?? DEFAULT_NOISE_MODE,
+        options: [
+            ['strong', 'Strong — removes fans'],
+            ['standard', 'Standard — lighter'],
+            ['off', 'Off'],
+        ],
     })}
 
     ${toggle({

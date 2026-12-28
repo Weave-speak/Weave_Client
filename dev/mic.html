@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Weave — microphone harness</title>
+<!--
+  Your own microphone, recorded through several versions of the chain, to be compared by ear.
+  Two takes, because captures of one device share the browser's processing: opened together,
+  "suppression on" and "suppression off" would quietly both be whichever came first. This path has been made worse four times by reasoning about it (see
+  audio-options.js), so a change to it is listened to here, with a real fan, before it ships.
+
+  npm run dev, then http://localhost:5173/dev/mic.html
+-->
+<style>
+  :root { --bg: #08070f; --panel: #16142a; --ink: #eceaf5; --dim: #9691b0; --line: #2a2740; --accent: #8b5cf6; }
+  body { margin: 0 auto; padding: 32px 20px; max-width: 820px; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 ui-sans-serif, system-ui, "Segoe UI", sans-serif; }
+  p, th { color: var(--dim); } th { font-weight: 500; text-align: left; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 9px; padding: 9px 18px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  label { margin-left: 16px; } input { accent-color: var(--accent); vertical-align: middle; }
+  table { width: 100%; margin-top: 20px; border-collapse: collapse; background: var(--panel); }
+  td, th { padding: 10px 14px; border-bottom: 1px solid var(--line); } audio { height: 34px; width: 260px; }
+  #say { min-height: 1.5em; color: var(--ink); font-size: 18px; }
+</style>
+</head>
+<body>
+<h1>Microphone harness</h1>
+<p>Leave the fan running. There are two takes: in each, stay quiet for four seconds, then talk for eight, saying the same thing both times. Wear headphones to play it back.</p>
+<button id="go">Record</button>
+<label><input type="checkbox" id="gate"> Noise gate, line at <input type="range" id="line" min="0" max="100" value="64"> <output id="at">64</output></label>
+<p id="say" role="status"></p>
+<table hidden><thead><tr><th>Version</th><th>Listen</th><th>Room noise, not talking</th><th>Talking</th></tr></thead><tbody></tbody></table>
+<script type="module">
+import { createMicChain, sensitivityToDb } from '../src/media/chain.js';
+
+const $ = (id) => document.getElementById(id);
+const QUIET_MS = 4000;
+const TALK_MS = 8000;
+const TAKES = [
+    { browser: true, versions: [{ name: 'Standard' }, { name: 'Strong on top of Standard', denoise: true }] },
+    { browser: false, versions: [{ name: 'No suppression' }, { name: 'Strong (what ships)', denoise: true }] },
+];
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const db = (power) => (power > 0 ? 10 * Math.log10(power) : -Infinity);
+
+/** Mean power of a track, over whatever stretch it is asked about. */
+function powerMeter(context, track) {
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 2048;
+    context.createMediaStreamSource(new MediaStream([track])).connect(analyser);
+    const buffer = new Float32Array(analyser.fftSize);
+    let sum = 0; let n = 0;
+    setInterval(() => {
+        analyser.getFloatTimeDomainData(buffer);
+        for (const v of buffer) sum += v * v;
+        n += buffer.length;
+    }, 40);
+    return { reset() { sum = 0; n = 0; }, db: () => db(sum / n) };
+}
+
+async function record({ browser, versions }, { gate = false, line = 64 } = {}) {
+    const context = new AudioContext();
+    await context.resume();
+    const rows = [];
+    const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, autoGainControl: true, noiseSuppression: browser },
+    });
+    for (const version of versions) {
+        const chain = await createMicChain(context, stream, {
+            workletUrl: new URL('../src/media/gate-worklet.js', import.meta.url),
+            gateEnabled: gate, gateThresholdDb: sensitivityToDb(line), denoise: version.denoise,
+        });
+        await chain.denoiserSettled;
+        rows.push({ ...version, chain, meter: powerMeter(context, chain.track) });
+    }
+    // Suppression of every kind learns the room first; measuring the learning would flatter
+    // whichever starts quietest.
+    $('say').textContent = 'Listening to the room… stay quiet.';
+    await wait(QUIET_MS / 2);
+    for (const row of rows) {
+        row.recorder = new MediaRecorder(new MediaStream([row.chain.track]));
+        row.recorder.ondataavailable = (e) => { row.blob = e.data; };
+        row.recorder.start();
+        row.meter.reset();
+    }
+    await wait(QUIET_MS / 2);
+    for (const row of rows) { row.quiet = row.meter.db(); row.meter.reset(); }
+    $('say').textContent = 'Now talk.';
+    await wait(TALK_MS);
+    for (const row of rows) {
+        row.talk = row.meter.db();
+        const done = new Promise((resolve) => { row.recorder.onstop = resolve; });
+        row.recorder.stop();
+        await done;
+        row.status = row.chain.denoiser.status;
+        row.chain.stop();
+    }
+    for (const t of stream.getTracks()) t.stop();
+    $('say').textContent = `Done. This device runs at ${context.sampleRate} Hz.`;
+    await context.close();
+    return rows;
+}
+
+$('line').addEventListener('input', () => { $('at').textContent = $('line').value; });
+$('go').addEventListener('click', async () => {
+    $('go').disabled = true;
+    try {
+        const rows = [];
+        for (const take of TAKES) rows.push(...await record(take, { gate: $('gate').checked, line: Number($('line').value) }));
+        document.querySelector('tbody').replaceChildren(...rows.map((row) => {
+            const tr = document.createElement('tr');
+            const cells = [
+                row.name + (row.denoise && row.status !== 'on' ? ' — did not run here' : ''),
+                Object.assign(new Audio(URL.createObjectURL(row.blob)), { controls: true }),
+                Number.isFinite(row.quiet) ? `${row.quiet.toFixed(1)} dB` : 'silent',
+                `${row.talk.toFixed(1)} dB`,
+            ];
+            for (const cell of cells) tr.insertCell().append(cell);
+            return tr;
+        }));
+        document.querySelector('table').hidden = false;
+    } catch (err) {
+        $('say').textContent = `Could not record: ${err?.message || err?.name}`;
+    }
+    $('go').disabled = false;
+});
+</script>
+</body>
+</html>

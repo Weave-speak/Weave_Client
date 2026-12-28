@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     sensitivityToDb, dbToMeterPercent, levelToDb, gainToLinear, createMicChain,
     GATE_FLOOR_DB, GATE_CEILING_DB,
-    COMPRESSOR, FALLBACK_COMPRESSOR_TRIM, REFERENCE_AMPLITUDE, measureCompressorTrim,
+    COMPRESSOR, FALLBACK_COMPRESSOR_TRIM, REFERENCE_AMPLITUDE, measureCompressorTrim, chainVerdict,
 } from '../src/media/chain.js';
 
 test('sensitivity maps linearly in decibels, clamped at both ends', () => {
@@ -83,7 +83,7 @@ function shimContext() {
         const node = {
             kind, out: new Set(),
             connect(target) { node.out.add(target); return target; },
-            disconnect() { node.out.clear(); },
+            disconnect(target) { if (target) node.out.delete(target); else node.out.clear(); },
             ...extra,
         };
         nodes.push(node);
@@ -343,4 +343,88 @@ test('the gate never writes past the channels the output has', async () => {
 
     gate.process(inputs, outputs, params);
     assert.equal(outputs[0].length, 1, 'no channel is invented to match the input');
+});
+
+// ── is the chain alive? ──────────────────────────────────────────────────────
+
+const steady = (level) => Array.from({ length: 7 }, () => level);
+
+test('a fan behind a closed gate is not a broken chain', () => {
+    // THE BUG THIS EXISTS FOR: loud microphone, silent output was taken as proof of a dead
+    // graph, so sitting quietly in a noisy room with the gate set properly threw the gate
+    // away and sent the fan raw.
+    assert.equal(chainVerdict({ raw: 0.032, out: 0, judged: steady(0.03), gateLevel: 0.05 }), 'unsure');
+});
+
+test('a graph handed something it should have passed, and passing nothing, is dead', () => {
+    assert.equal(chainVerdict({ raw: 0.3, out: 0, judged: steady(0.2), gateLevel: 0.05 }), 'dead', 'gate on');
+    assert.equal(chainVerdict({ raw: 0.3, out: 0, judged: steady(0.2) }), 'dead', 'gate off');
+    assert.equal(chainVerdict({ raw: 0.3, out: 0, judged: steady(0) }), 'dead', 'nothing even reached the gate');
+});
+
+test('silence with an honest explanation is never called dead', () => {
+    const silent = { raw: 0.3, out: 0, judged: steady(0) };
+    assert.equal(chainVerdict({ ...silent, denoising: true }), 'unsure', 'the denoiser took the fan away');
+    assert.equal(chainVerdict({ ...silent, gain: 0 }), 'unsure', 'the gain slider is at zero');
+    assert.equal(chainVerdict({ ...silent, raw: 0.01 }), 'quiet', 'nobody said anything');
+    // One key press can fall in one meter's window and miss the other's.
+    assert.equal(chainVerdict({ raw: 0.3, out: 0, judged: [0.2, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01], gateLevel: 0.05 }), 'unsure');
+    assert.equal(chainVerdict({ raw: 0.3, out: 0.1, judged: steady(0.2) }), 'alive');
+});
+
+// ── the denoiser's place in the graph ────────────────────────────────────────
+
+const sourceOf = (ctx) => ctx.nodes.find((n) => n.kind === 'source');
+
+/** A chain with a hand-worked denoiser: live(true) is its first heartbeat. */
+async function denoisedChain(options = {}) {
+    const ctx = shimContext();
+    const made = [];
+    const makeDenoiser = (_context, { attach, onLive }) => {
+        const node = { out: new Set(), connect(t) { node.out.add(t); return t; }, disconnect(t) { if (t) node.out.delete(t); else node.out.clear(); } };
+        const self = { status: 'starting', node, settled: Promise.resolve(), stopped: false, stop() { self.stopped = true; } };
+        self.live = (on) => { self.status = on ? 'on' : 'unavailable'; onLive(on); };
+        attach(node);
+        made.push(self);
+        return self;
+    };
+    const chain = await createMicChain(ctx, { getAudioTracks: () => [{ id: 'raw' }] },
+        { workletUrl: 'x', denoise: true, makeDenoiser, ...options });
+    return { ctx, chain, made, source: sourceOf(ctx), gain: inputGainOf(ctx) };
+}
+
+test('the voice does not go through the denoiser until it is known to be running', async () => {
+    const { ctx, chain, made: [denoiser], source, gain } = await denoisedChain();
+    assert.ok(feeds(source, gain), 'the ordinary path carries the voice meanwhile');
+    assert.ok(feeds(source, denoiser.node), 'and the denoiser is fed, or it could never prove itself');
+    assert.equal(feeds(denoiser.node, gain), false);
+
+    denoiser.live(true);
+    assert.ok(feeds(denoiser.node, gain));
+    assert.equal(feeds(source, gain), false, 'never both: the room would hear an echo 20 ms apart');
+    assert.ok(feeds(gain, gateOf(ctx)) && feeds(gain, meterOf(ctx)), 'gate and meter still share one signal');
+    assert.equal(chain.denoiser.status, 'on');
+});
+
+test('a denoiser that stops gives the voice back to the ordinary path', async () => {
+    const { chain, made: [denoiser], source, gain } = await denoisedChain();
+    denoiser.live(true);
+    denoiser.live(false);
+    assert.ok(feeds(source, gain));
+    assert.equal(feeds(denoiser.node, gain), false);
+    assert.equal(chain.denoiser.status, 'unavailable');
+});
+
+test('switching the denoiser off takes it out and stops it, and on again makes a new one', async () => {
+    const { chain, made, source, gain } = await denoisedChain();
+    made[0].live(true);
+    chain.setDenoise(false);
+    assert.ok(feeds(source, gain));
+    assert.equal(feeds(source, made[0].node), false);
+    assert.equal(made[0].stopped, true, 'nobody pays for a network they are not using');
+    assert.equal(chain.denoiser.status, 'off');
+
+    chain.setDenoise(true);
+    chain.setDenoise(true);
+    assert.equal(made.length, 2, 'and saying it twice changes nothing');
 });

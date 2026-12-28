@@ -25,7 +25,7 @@ import { acceleratorFor, matchesKeydown } from '../ui/hotkey.js';
 import { screenShareSettings, normaliseShareChoice, cameraConstraints, cameraEncodings } from '../media/presets.js';
 import { settingsFor } from '../server/store.js';
 import { captureProcessAudio } from '../media/process-audio.js';
-import { micConstraints, micFailureText } from '../media/audio-options.js';
+import { micConstraints, needsReopen, micFailureText } from '../media/audio-options.js';
 import { playCue } from '../media/cue.js';
 import { createSettings, readPrefs } from '../settings/index.js';
 import { openWhatsNew } from '../updates/whats-new.js';
@@ -367,7 +367,7 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
             paintStage();
         },
         // See audio-options.js for why it is these three flags and nothing else.
-        getAudioConstraints: () => micConstraints(prefs),
+        getAudioConstraints: (state) => micConstraints(prefs, state),
         onMicFallback(err) {
             platform.log('warn', `chosen microphone not available (${err?.name}); using the default`);
             // Said for a while, then out of the way: the default microphone is working, and
@@ -381,6 +381,7 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
             noiseGate: Boolean(prefs.noiseGate),
             gateSensitivity: Number(prefs.gateSensitivity ?? 64),
             voiceOptimize: Boolean(prefs.voiceOptimize),
+            denoise: prefs.noiseMode === 'strong',
         }),
         onMicTelemetry(data) {
             try { window.dispatchEvent(new CustomEvent('weave:mic-level', { detail: data })); } catch { /* no DOM */ }
@@ -489,15 +490,17 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
      */
     function applyPrefs(next, changedKey) {
         const wasPushToTalk = prefs.pushToTalk;
-        const wasMicDevice = prefs.micDevice;
+        const reopen = needsReopen(prefs, next);
         const wasShortcut = [prefs.pushToMute, prefs.pushToMuteKey, prefs.pushToTalk].join('|');
         prefs = next;
-        // A device change cannot ride applyConstraints — it needs a fresh capture,
-        // swapped into the live producer.
-        if (changedKey === 'micDevice' || (next.micDevice ?? null) !== (wasMicDevice ?? null)) {
-            voice.switchMicrophone().catch(() => { /* the old device keeps working */ });
-        } else {
-            voice.applyAudioConstraints().catch(() => {});
+        // A different device, or different processing in the browser, needs a fresh capture
+        // swapped into the live producer. Anything else must not cost one: this runs on every
+        // step of a slider being dragged.
+        if (reopen) {
+            voice.reopenMicrophone().catch((err) => {
+                // The old capture keeps working, so only the log needs to know.
+                platform.log('warn', `[voice] the microphone could not be reopened: ${err?.message || err?.name}`);
+            });
         }
         // The output device applies live too, with no capture to rebuild — just a resink of
         // the context and the playing elements.

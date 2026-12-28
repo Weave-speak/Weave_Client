@@ -7,7 +7,33 @@ All notable changes to Weave Client are recorded here. The format follows
 The newest entries are what the app shows under **What's new** after it updates, so they are
 written for the people using it rather than for the people building it.
 
-## [Unreleased]
+## [0.1.85] - 2026-12-28
+
+### Added
+- **Noise suppression that can deal with a fan.** Settings → Voice & Audio → Noise
+  suppression is now a choice of **Strong**, **Standard** or **Off**, and Strong is on for
+  everybody who had not switched suppression off. It takes fans, hum and clatter out from
+  behind your voice *while you are talking*, which a noise gate never could: a gate can only
+  silence the gaps, so the fan came back with every word. It all happens on your computer. It
+  adds about a fiftieth of a second to your voice. If it cannot run on your device you get
+  Standard, and Settings says so. For music or an instrument, choose Off.
+
+  If you use the noise gate, **check your Sensitivity**: with the noise gone from behind your
+  voice, the bar rests lower and the line can probably come down with it.
+
+- **Bubbles can be thrown.** Pick up a bubble that is drifting over the chat, let go
+  mid-swing, and off it flies: it bounces off the edges, knocks into the others, and settles
+  back into drifting. A click or a tap still opens its conversation. With **Still background**
+  on, or reduced motion on your device, a bubble simply stays where you put it.
+
+### Fixed
+- **The noise gate, input gain and Sound optimisation could stop working mid-session while
+  Settings still showed them on.** It happened in two ways: on coming back from the away room
+  or after some reconnections, and on unmuting in a noisy room without speaking straight
+  away, when the app mistook a correctly closed gate for a broken microphone. Either way the room got your
+  microphone with none of those settings applied.
+- **Noise suppression, Echo cancellation and Automatic gain now change straight away** when
+  you switch them during a call, rather than the next time your microphone was opened.
 
 ## [0.1.84] - 2026-12-21
 
@@ -1047,7 +1073,7 @@ written for the people using it rather than for the people building it.
   above in milliseconds; the rule set is deliberately narrow — things that are wrong, not
   matters of taste.
 
-## [Unreleased]
+## [0.1.85] - 2026-12-28
 
 ### Added
 - Platform adapter: one source tree, two builds. `WEAVE_TARGET=browser` inherits the

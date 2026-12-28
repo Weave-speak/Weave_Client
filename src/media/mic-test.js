@@ -59,12 +59,13 @@ const peakOf = (levels = []) => levels.reduce((m, v) => (v > m ? v : m), 0);
  * @param {number[]} m.duringTone   raw levels while the tone played
  * @param {boolean}  m.processed    whether the chain built (false = raw track is what is sent)
  * @param {boolean}  m.gateEnabled
+ * @param {boolean}  m.denoising    whether the denoiser was running
  * @param {string[]} m.ignored      constraints asked for that the device did not apply
  * @returns {{ verdict: 'good'|'warn'|'bad', findings: Array<{tone: string, text: string}> }}
  */
 export function assessMicTest({
     label = '', raw = [], sent = [], baseline = [], duringTone = [],
-    processed = true, gateEnabled = false, ignored = [],
+    processed = true, gateEnabled = false, denoising = false, ignored = [],
 } = {}) {
     const findings = [];
     const rawDb = levelToDb(peakOf(raw));
@@ -86,6 +87,9 @@ export function assessMicTest({
         // The microphone heard you and the chain sent nothing: the case this test exists for.
         findings.push(gateEnabled
             ? { tone: 'warn', text: 'The noise gate never opened while you spoke. Drag Sensitivity lower until the bar crosses the line when you talk.' }
+            : denoising
+                // Taking a fan away and leaving nothing is the denoiser doing its job.
+                ? { tone: 'warn', text: 'No voice was heard, only background noise, which Noise suppression removed. Speak while the test is listening. If you did, set Noise suppression to Standard and test again.' }
             : { tone: 'bad', text: 'Your microphone heard you, but the processing sent silence. Turn Sound optimisation off and test again; if it is still silent, please report a bug.' });
     } else if (rawDb < QUIET_DB) {
         findings.push({
@@ -202,22 +206,37 @@ async function playTone(context, outputId, ms) {
  * @returns {Promise<{ verdict, findings, recording: Blob|null }>}
  */
 export async function runMicTest({ prefs = {}, onPhase = () => {}, signal } = {}) {
-    const asked = micConstraints(prefs);
+    let asked = micConstraints(prefs);
     // The same fallback the room uses, so the test hears what the room would.
-    const stream = await openMicrophoneStream(asked);
-    const [track] = stream.getAudioTracks();
+    let stream = await openMicrophoneStream(asked);
     const context = new AudioContext();
     let chain = null;
     const meters = [];
     try {
         await context.resume().catch(() => {});
-        chain = await createMicChain(context, stream, {
-            workletUrl: GATE_WORKLET_URL,
-            gain: gainToLinear(prefs.micGain ?? 100),
-            gateEnabled: Boolean(prefs.noiseGate),
-            gateThresholdDb: sensitivityToDb(prefs.gateSensitivity ?? 64),
-            optimize: Boolean(prefs.voiceOptimize),
-        });
+        const buildChain = async () => {
+            chain = await createMicChain(context, stream, {
+                workletUrl: GATE_WORKLET_URL,
+                gain: gainToLinear(prefs.micGain ?? 100),
+                gateEnabled: Boolean(prefs.noiseGate),
+                gateThresholdDb: sensitivityToDb(prefs.gateSensitivity ?? 64),
+                optimize: Boolean(prefs.voiceOptimize),
+                denoise: prefs.noiseMode === 'strong',
+            });
+            // Recording before the denoiser has started would play back a sound the room
+            // never hears. It settles either way, and a test must not hang on it.
+            await Promise.race([chain.denoiserSettled, new Promise((resolve) => { setTimeout(resolve, 3000); })]);
+        };
+        await buildChain();
+        if (chain.denoiser.status === 'unavailable') {
+            // What the room does too: the browser's suppression stands in for ours.
+            chain.stop();
+            for (const t of stream.getTracks()) t.stop();
+            asked = micConstraints(prefs, { denoiserFailed: true });
+            stream = await openMicrophoneStream(asked);
+            await buildChain();
+        }
+        const [track] = stream.getAudioTracks();
         const raw = peakMeter(context, stream);
         // The track the room would be SENT, metered after the gate — the one place a shut
         // gate or a silent worklet shows up.
@@ -257,6 +276,7 @@ export async function runMicTest({ prefs = {}, onPhase = () => {}, signal } = {}
             duringTone,
             processed: chain.processed,
             gateEnabled: Boolean(prefs.noiseGate),
+            denoising: chain.denoiser.status === 'on',
             ignored: ignoredConstraints(asked, track?.getSettings?.() ?? {}),
         });
         return {

@@ -1,6 +1,6 @@
 {
   "name": "weave-client",
-  "version": "0.1.84",
+  "version": "0.1.85",
   "description": "The Weave client — self-hosted voice, video and text chat for small groups",
   "license": "MIT",
   "type": "module",
@@ -29,6 +29,7 @@
     "finish-release": "node scripts/finish-release.mjs"
   },
   "dependencies": {
+    "@shiguredo/rnnoise-wasm": "2022.2.0",
     "electron-log": "5.4.4",
     "electron-updater": "6.8.9",
     "fflate": "0.8.4",

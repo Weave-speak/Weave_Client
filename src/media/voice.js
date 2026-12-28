@@ -31,7 +31,7 @@
 //     but never plays.
 
 import { Device } from 'mediasoup-client';
-import { createMicChain, sensitivityToDb, gainToLinear, levelToDb } from './chain.js';
+import { createMicChain, chainVerdict, sensitivityToDb, gainToLinear, levelToDb } from './chain.js';
 import { micCodecOptions, screenAudioCodecOptions, openMicrophoneStream } from './audio-options.js';
 import { listenOutput, duckState, MAX_LISTEN_GAIN, DUCK_FACTOR } from './listen-policy.js';
 import { bestFitFramerate } from './presets.js';
@@ -101,11 +101,14 @@ export function createVoice({
      * A function rather than a value because the microphone is reopened on recovery, and a
      * preference captured once at construction would silently revert to whatever was true
      * when the room was first entered.
+     *
+     * Told { denoiserFailed } — whether the strong suppression turned out not to run here —
+     * since the browser's has to stand in for it then.
      */
     getAudioConstraints = () => ({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }),
     // Told when the microphone chosen in Settings was missing and the default stood in.
     onMicFallback = () => {},
-    /** The chain settings — gain 0–200, gate on/off, sensitivity 0–100 — read fresh. */
+    /** The chain settings — gain 0–200, gate on/off, sensitivity 0–100, denoise on/off — read fresh. */
     getChainSettings = () => ({ micGain: 100, noiseGate: false, gateSensitivity: 64 }),
     /** Gate telemetry for the settings meter: { level, db, open } ~15×/s while live. */
     onMicTelemetry = () => {},
@@ -584,7 +587,9 @@ export function createVoice({
 
     async function openMicrophone() {
         // The chosen device when it is there, the default when it is not: see audio-options.js.
-        micStream = await openMicrophoneStream(getAudioConstraints(), { onFallback: onMicFallback });
+        const constraints = getAudioConstraints({ denoiserFailed });
+        micStream = await openMicrophoneStream(constraints, { onFallback: onMicFallback });
+        openedDevice = constraints.deviceId?.exact ?? '';
 
         const [track] = micStream.getAudioTracks();
 
@@ -607,8 +612,17 @@ export function createVoice({
             gateEnabled: Boolean(settings.noiseGate),
             gateThresholdDb: sensitivityToDb(settings.gateSensitivity),
             optimize: Boolean(settings.voiceOptimize),
+            denoise: Boolean(settings.denoise),
             onTelemetry: onMicTelemetry,
+            onDenoiserUnavailable: useBrowserSuppression,
+            log,
         });
+        // Tell the encoder this is speech. It matters most for the track the CHAIN
+        // produces: that is a synthetic MediaStreamDestination track, so there is no
+        // device behind it for an engine to infer anything from, and without the hint
+        // Opus is tuned for whatever it guesses. Wrapped because not every engine
+        // implements the property, and a missing hint is not worth losing a call over.
+        try { micChain.track.contentHint = 'speech'; } catch { /* older engine; the hint is optional */ }
         return micChain.track;
     }
 
@@ -833,25 +847,29 @@ export function createVoice({
 
         await ensureSend();
 
+        // A swap already under way is about to hand over a capture; opening another beside it
+        // would leave two, with the settings steering whichever one is not being sent.
+        await reopening?.catch(() => { /* the old capture stands */ });
+
         // Reuse the open track where there is one. After a cross-worker move the producer
         // and transports are gone but the microphone is not, and calling getUserMedia again
         // is both a needless permission round trip and a chance to be handed a different
         // device than the one already in use.
-        const existing = micStream?.getAudioTracks?.().find((t) => t.readyState === 'live');
-        const track = existing ?? await openMicrophone();
+        //
+        // The CHAIN's track, not the device's. This used to pick the device's, so coming back
+        // from the away room or reconnecting sent the bare microphone from then on: no gate,
+        // no gain, no suppression, and Settings showing all three as on.
+        const live = micStream?.getAudioTracks?.().find((t) => t.readyState === 'live');
+        const track = (live && (micChain?.track ?? live)) ?? await openMicrophone();
         micMeter ??= meterFor(micStream, 'self');
-
-        // Tell the encoder this is speech. It matters most for the track the CHAIN
-        // produces: that is a synthetic MediaStreamDestination track, so there is no
-        // device behind it for an engine to infer anything from, and without the hint
-        // Opus is tuned for whatever it guesses. Wrapped because not every engine
-        // implements the property, and a missing hint is not worth losing a call over.
-        try { track.contentHint = 'speech'; } catch { /* older engine; the hint is optional */ }
 
         micProducer = await sendTransport.produce({
             track,
             appData: { slot: SLOTS.AUDIO },
             codecOptions: micCodecOptions(),
+            // The microphone is ours to stop, not the producer's. Left to it, closing a
+            // producer ends the chain's track, and there is nothing to reuse above.
+            stopTracks: false,
         });
 
         // TRUST NOTHING ABOUT THE CHAIN. On at least one Chromium build, a worklet graph
@@ -860,6 +878,8 @@ export function createVoice({
         // processing, listen to its OUTPUT for a moment; if the raw microphone is live
         // and the chain is a flatline, swap the producer back to the raw track in place.
         if (micChain?.processed) verifyChainCarries();
+        // In case the denoiser gave up before there was a producer to swap a track into.
+        useBrowserSuppression();
 
         // A successful produce proves the path works end to end, so this is the only place
         // the recovery counter is allowed to reset. Resetting it on a socket reconnect
@@ -877,16 +897,110 @@ export function createVoice({
         return micProducer;
     }
 
+    let reopening = null;
+    let reopenWanted = false;
+    // The device last asked for, '' for the default.
+    let openedDevice = '';
+    // The strong suppression would not run, so the browser's is standing in for it.
+    let denoiserFailed = false;
+
+    /**
+     * Open the microphone again with the browser's suppression on, if the strong kind is
+     * wanted and is not running. Without this its failure would leave a voice with no
+     * suppression of any kind.
+     *
+     * Once. The new chain tries the denoiser again, and one that fails the same way finds
+     * this already done instead of reopening the microphone for ever.
+     */
+    function useBrowserSuppression({ chainDied = false } = {}) {
+        if (denoiserFailed || !micProducer || !getChainSettings().denoise) return;
+        if (!chainDied && micChain?.denoiser.status !== 'unavailable') return;
+        denoiserFailed = true;
+        reopen().catch((err) => log('warn', `the microphone could not be reopened: ${err?.message || err?.name}`));
+    }
+
+    /**
+     * One at a time, and never lost: a switch flipped while the last one is still opening is
+     * picked up by a second pass, which reads the settings fresh.
+     */
+    function reopen() {
+        reopenWanted = true;
+        reopening ??= (async () => {
+            try {
+                let done = false;
+                while (reopenWanted) {
+                    reopenWanted = false;
+                    done = await swapMicrophone();
+                }
+                return done;
+            } finally { reopening = null; }
+        })();
+        return reopening;
+    }
+
+    /** The one swap reopenMicrophone() makes, once or more. */
+    async function swapMicrophone() {
+        if (!micProducer || !micStream) return false;
+        const producer = micProducer;
+        const oldStream = micStream;
+        const oldChain = micChain;
+        micStream = null;
+        micChain = null;
+        const discard = (stream, chain) => {
+            for (const t of stream?.getTracks() ?? []) t.stop();
+            chain?.stop();
+        };
+        // TWO CAPTURES OF ONE DEVICE SHARE THEIR PROCESSING, and the first one's wins: opened
+        // beside the old capture, a new one asking for suppression is handed it switched off
+        // and told so only in getSettings(). So the same device is let go before it is opened
+        // again. A DIFFERENT device is opened first, because it may refuse, and then the old
+        // one should still be working.
+        const sameDevice = (getAudioConstraints({ denoiserFailed }).deviceId?.exact ?? '') === openedDevice;
+        if (sameDevice) discard(oldStream, oldChain);
+        try {
+            const track = await openMicrophone();
+            if (micProducer !== producer) {
+                // Voice was stopped or rebuilt while the device opened. A rebuild is waiting
+                // in enableMic() for exactly this capture; otherwise nobody wants either.
+                discard(oldStream, oldChain);
+                micMeter?.stop();
+                micMeter = null;
+                if (!micProducerWanted) {
+                    discard(micStream, micChain);
+                    micStream = null;
+                    micChain = null;
+                }
+                return false;
+            }
+            await producer.replaceTrack({ track });
+            micMeter?.stop();
+            micMeter = meterFor(micStream, 'self');
+            discard(oldStream, oldChain);
+            if (micChain?.processed) verifyChainCarries();
+            useBrowserSuppression();
+            return true;
+        } catch (err) {
+            // The new capture was refused; the old one keeps working, unless it had to be let
+            // go to try. Then nothing is being sent, which is what recovery is for.
+            discard(micStream, micChain);
+            micStream = sameDevice ? null : oldStream;
+            micChain = sameDevice ? null : oldChain;
+            if (sameDevice) setTimeout(() => recover('the microphone would not reopen'), 0);
+            throw err;
+        }
+    }
+
     /**
      * Prove the processed track carries audio, or stop using it.
      *
      * Compares the chain's output level against the raw device over ~700ms. Quiet raw
-     * proves nothing (the person may simply not be talking), so the check re-arms on a
-     * timer until the raw track is audibly live at least once.
+     * proves nothing (the person may simply not be talking), and neither does a gate that is
+     * rightly closed, so the check keeps going until something does; chainVerdict() in
+     * chain.js is the judgement and why it is made the way it is.
      *
-     * A HEALTHY VERDICT RE-ARMS TOO, but only while the gate is off — see below. The
-     * chain can die long after it started working (a suspended context, a worklet that
-     * throws on some later block), and one check at produce time cannot see that.
+     * A HEALTHY VERDICT RE-ARMS TOO. The chain can die long after it started working (a
+     * suspended context, a worklet that throws on some later block), and one check at
+     * produce time cannot see that.
      */
     function verifyChainCarries() {
         if (chainRecheck) { clearTimeout(chainRecheck); chainRecheck = null; }
@@ -895,48 +1009,47 @@ export function createVoice({
         const outMeter = meterFor(new MediaStream([chain.track]), 'chain-verify');
         if (!outMeter) return;
 
-        let rawPeak = 0;
-        let outPeak = 0;
-        let samples = 0;
+        let raw = 0;
+        let out = 0;
+        let judged = [];
         const timer = setInterval(() => {
             if (micChain !== chain || !micProducer) { cleanup(); return; }
-            rawPeak = Math.max(rawPeak, micMeter?.read() ?? 0);
-            outPeak = Math.max(outPeak, outMeter.read());
-            samples += 1;
-            if (samples < 7) return;
+            raw = Math.max(raw, micMeter?.read() ?? 0);
+            out = Math.max(out, outMeter.read());
+            judged.push(chain.readLevel());
+            if (judged.length < 7) return;
 
-            if (rawPeak < 0.02) { rawPeak = 0; outPeak = 0; samples = 0; return; }   // nothing said yet
+            const settings = getChainSettings();
+            const verdict = chainVerdict({
+                raw, out, judged,
+                gateLevel: settings.noiseGate ? 10 ** (sensitivityToDb(settings.gateSensitivity) / 20) : null,
+                denoising: chain.denoiser.status === 'on',
+                gain: gainToLinear(settings.micGain),
+            });
+            raw = 0; out = 0; judged = [];
+            if (verdict === 'quiet' || verdict === 'unsure') return;   // nothing proven yet
             cleanup();
-            if (outPeak >= 0.002) {
-                // Healthy. Look again in a while, because "working at produce time" is not
-                // the same claim as "working" — but ONLY with the gate off.
-                //
-                // With the gate ON, a closed gate is loud raw against silent output, which
-                // is indistinguishable from a dead graph by this measurement. Somebody
-                // speaking quietly, just under their own threshold, would trip it: the
-                // chain would be torn out and their gate and input gain would vanish
-                // mid-call with nothing said about it. The one-shot check at produce time
-                // has always had that hole; re-arming would walk into it every 15 seconds
-                // instead of once. So the re-arm is limited to the case where silence has
-                // only one explanation.
-                if (!getChainSettings().noiseGate) {
-                    chainRecheck = setTimeout(() => {
-                        chainRecheck = null;
-                        if (micChain === chain && micProducer) verifyChainCarries();
-                    }, CHAIN_RECHECK_MS);
-                    chainRecheck.unref?.();
-                }
+            if (verdict === 'alive') {
+                chainRecheck = setTimeout(() => {
+                    chainRecheck = null;
+                    if (micChain === chain && micProducer) verifyChainCarries();
+                }, CHAIN_RECHECK_MS);
+                chainRecheck.unref?.();
                 return;
             }
 
             // The graph is dead. The device track is alive and already granted — swap it
             // into the live producer; the room never hears the difference, because until
             // now it heard nothing at all.
-            const [raw] = micStream?.getAudioTracks() ?? [];
-            if (raw) micProducer.replaceTrack({ track: raw }).catch(() => {});
+            const [device] = micStream?.getAudioTracks() ?? [];
+            if (device) micProducer.replaceTrack({ track: device }).catch(() => {});
             chain.stop();
             if (micChain === chain) micChain = null;
-            console.warn('[weave] mic chain produced silence on this engine; raw track restored');
+            // In the app log, not only a console: from here on the gate, the input gain and
+            // the suppression do nothing, and a report of that has to be able to say why.
+            log('warn', 'the microphone chain went silent, so the unprocessed microphone is being sent');
+            // That microphone was opened for the denoiser, so nothing is suppressing it.
+            useBrowserSuppression({ chainDied: true });
         }, 100);
         const cleanup = () => { clearInterval(timer); outMeter.stop(); };
     }
@@ -1669,42 +1782,20 @@ export function createVoice({
         },
 
         /**
-         * Apply changed audio constraints to the live track.
+         * Open the microphone again, live: a different device, or different processing.
          *
-         * Without this a preference change would only take effect on the next microphone
-         * open, which for someone already in a call means "never" — they toggle noise
-         * suppression, hear no difference, and reasonably conclude it does nothing.
-         */
-        /**
-         * Switch to a different microphone, live.
+         * Neither can be changed on an open track. applyConstraints ignores deviceId, and for
+         * the processing flags Chromium only checks that the request COULD be met and reports
+         * success, so for a long time the suppression, echo and gain switches did nothing at
+         * all until the next call. A fresh getUserMedia is the only thing that means it. The
+         * new track is swapped into the live producer in place, so the room hears a blink,
+         * not a rebuild.
          *
-         * applyConstraints silently ignores deviceId — a device change NEEDS a fresh
-         * getUserMedia. The old track is swapped out of the live producer in place, so
-         * the room hears a blink, not a rebuild. This was a real bug: picking a mic in
-         * settings changed nothing, and the meter went on reading the Windows default
-         * endpoint — which on gaming headsets can be a driver mix that hears the GAME.
+         * A choice somebody made is also a fresh chance for a denoiser that failed before.
          */
-        async switchMicrophone() {
-            if (!micProducer || !micStream) return false;
-            const oldStream = micStream;
-            const oldChain = micChain;
-            micStream = null;
-            micChain = null;
-            try {
-                const track = await openMicrophone();
-                await micProducer.replaceTrack({ track });
-                micMeter?.stop();
-                micMeter = meterFor(micStream, 'self');
-                for (const t of oldStream.getTracks()) t.stop();
-                oldChain?.stop();
-                if (micChain?.processed) verifyChainCarries();
-                return true;
-            } catch (err) {
-                // The new device refused; the old one keeps working.
-                micStream = oldStream;
-                micChain = oldChain;
-                throw err;
-            }
+        reopenMicrophone() {
+            denoiserFailed = false;
+            return reopen();
         },
 
         /** The device the live track ACTUALLY captures — the ground truth for the panel. */
@@ -1712,30 +1803,34 @@ export function createVoice({
             const [track] = micStream?.getAudioTracks() ?? [];
             if (!track) return null;
             const s = track.getSettings?.() ?? {};
-            return { deviceId: s.deviceId ?? null, label: track.label || null };
+            return {
+                deviceId: s.deviceId ?? null,
+                label: track.label || null,
+                // What became of the strong suppression, so Settings can say when it is not
+                // running rather than show a choice nobody is hearing.
+                denoiser: micChain?.denoiser ?? { status: 'unavailable' },
+            };
         },
 
         /** Nudge the live chain: gain and gate follow the sliders without re-producing. */
         applyChainSettings() {
-            if (!micChain?.processed) return false;
             const settings = getChainSettings();
+            if (denoiserFailed && !settings.denoise) {
+                // The browser's suppression was only standing in. Left on, Off would not be.
+                denoiserFailed = false;
+                reopen().catch((err) => log('warn', `the microphone could not be reopened: ${err?.message || err?.name}`));
+            }
+            if (!micChain?.processed) {
+                // No chain to put a denoiser in (and not merely one still being built).
+                if (!reopening) useBrowserSuppression({ chainDied: true });
+                return false;
+            }
             micChain.setGain(gainToLinear(settings.micGain));
             micChain.setGate(Boolean(settings.noiseGate));
             micChain.setThresholdDb(sensitivityToDb(settings.gateSensitivity));
             micChain.setOptimize(Boolean(settings.voiceOptimize));
+            micChain.setDenoise(Boolean(settings.denoise));
             return true;
-        },
-
-        async applyAudioConstraints() {
-            const [track] = micStream?.getAudioTracks() ?? [];
-            if (!track) return false;
-            try {
-                await track.applyConstraints(getAudioConstraints());
-                return true;
-            } catch {
-                // Some devices refuse a live change. The setting still applies next time.
-                return false;
-            }
         },
 
         /**

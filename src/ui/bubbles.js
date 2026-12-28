@@ -2,16 +2,16 @@
 //
 // Ported from the web app's bubbles.js, keeping what made it pleasant: small round photos
 // moving slowly, bouncing off each other and the edges, which can be picked up and dropped
-// somewhere else, and which open on a plain click. Plain DOM elements moved by transform —
+// somewhere else — or thrown — and which open on a plain click. Plain DOM elements moved by transform —
 // a canvas would need its own hit-testing, its own labels and its own focus handling, and
 // there are never more than a handful of these.
 //
-// The physics is a pure function (stepBubbles) so it can be tested without a browser; the
-// class around it owns the elements, the pointer and the clock.
+// The physics is pure functions (stepBubbles, throwVelocity) so it can be tested without a
+// browser; the class around them owns the elements, the pointer and the clock.
 //
 // Stopping freezes the bubbles where they are rather than hiding them: they stay visible,
 // clickable and draggable. "Still background" and reduced motion ask for stillness, not for
-// a feature to vanish.
+// a feature to vanish. A throw is motion, so while stopped a bubble is only ever put down.
 
 /** 48px across: big enough to recognise a face, small enough not to cover a sentence. */
 export const BUBBLE_RADIUS = 24;
@@ -19,8 +19,18 @@ const MIN_SPEED = 8;     // px/s
 const MAX_SPEED = 18;    // px/s — ambient, never something to chase
 const DRAG_THRESHOLD = 5;
 // Slow things do not need sixty frames a second; twenty-four is smooth at these speeds and
-// is a third of the work.
+// is a third of the work. A thrown bubble is not slow, and gets every frame until it is.
 const FRAME_INTERVAL = 1 / 24;
+
+/** As fast as a throw can be, px/s: across a wide chat in about a second, still followable. */
+export const MAX_THROW = 1600;
+const MIN_THROW = 60;        // slower than this at the release is putting it down
+const THROW_WINDOW = 100;    // ms of movement a throw is measured over
+const THROW_PAUSE = 50;      // ms without movement before letting go: it had been stopped
+const BOUNCE_KEEP = 0.8;     // of its speed, after an edge
+const KNOCK_KEEP = 0.9;      // of the closing speed, after another bubble
+const SETTLE_RATE = 0.8;     // per second: how quickly a throw fades back into drifting
+const CARRY_TURN = 40;       // px/s sideways before a carried bubble turns to face that way
 
 /** A random heading at an unhurried speed. */
 export function randomVelocity(random = Math.random) {
@@ -30,23 +40,107 @@ export function randomVelocity(random = Math.random) {
 }
 
 /**
+ * A fresh drift that sets off the way the bubble already faces, so that art drawn in front
+ * of it does not turn round merely because it was put down.
+ */
+export function driftFacing(heading, random = Math.random) {
+    const v = randomVelocity(random);
+    if (heading === 'left') v.vx = -Math.abs(v.vx);
+    if (heading === 'right') v.vx = Math.abs(v.vx);
+    return v;
+}
+
+/**
+ * How fast a pointer was going at time `now` (ms), from where it has lately been, px/s.
+ *
+ * Measured over the last tenth of a second and not the last two events, which can be a
+ * millisecond apart and say anything at all. Zero when it had already stopped.
+ *
+ * @param {{x: number, y: number, t: number}[]} samples oldest first
+ */
+export function pointerVelocity(samples, now) {
+    const recent = samples.filter((s) => now - s.t <= THROW_WINDOW);
+    const last = recent.at(-1);
+    if (recent.length < 2 || now - last.t > THROW_PAUSE) return { vx: 0, vy: 0 };
+    const first = recent[0];
+    // Never less than a frame: a mouse can report twice within one, and dividing by next to
+    // nothing turns a twitch into a throw.
+    const seconds = Math.max(16, last.t - first.t) / 1000;
+    return { vx: (last.x - first.x) / seconds, vy: (last.y - first.y) / seconds };
+}
+
+/** The velocity a release gives a bubble, capped — or null when it was only put down. */
+export function throwVelocity(samples, now) {
+    const { vx, vy } = pointerVelocity(samples, now);
+    const speed = Math.hypot(vx, vy);
+    if (speed < MIN_THROW) return null;
+    const scale = Math.min(1, MAX_THROW / speed);
+    return { vx: vx * scale, vy: vy * scale };
+}
+
+/** Still flying, as opposed to drifting. */
+export const isFlying = (b) => Math.hypot(b.vx, b.vy) > MAX_SPEED + 1;
+
+/**
+ * Ease a bubble's speed towards the drifting range, keeping its direction. Exponential, so
+ * it comes out the same however the time is cut into frames.
+ *
+ * One at an exact standstill is left there: that is a bubble somebody clicked, waiting beside
+ * the conversation it opened.
+ */
+export function settle(b, dt) {
+    const speed = Math.hypot(b.vx, b.vy);
+    if (!speed || (speed >= MIN_SPEED && speed <= MAX_SPEED)) return b;
+    const goal = speed > MAX_SPEED ? MAX_SPEED : MIN_SPEED;
+    const scale = (goal + (speed - goal) * Math.exp(-SETTLE_RATE * dt)) / speed;
+    b.vx *= scale;
+    b.vy *= scale;
+    return b;
+}
+
+/** Stop a flight where it is, leaving an ordinary drift the same way. */
+export function calm(b) {
+    const speed = Math.hypot(b.vx, b.vy);
+    if (speed > MAX_SPEED) {
+        b.vx *= MAX_SPEED / speed;
+        b.vy *= MAX_SPEED / speed;
+    }
+    return b;
+}
+
+/** Speed after an edge: a throw loses some, a drift none, or it would grind to a halt. */
+const bounced = (v) => Math.max(Math.abs(v) * BOUNCE_KEEP, Math.min(Math.abs(v), MAX_SPEED));
+
+/**
  * Move every bubble `dt` seconds within a `w` × `h` field: drift, bounce off the edges, and
  * push apart any two that touch, swapping the parts of their velocities that point at each
- * other — an equal-mass elastic collision, which reads as two soap bubbles meeting.
+ * other — an equal-mass elastic collision, which reads as two soap bubbles meeting. A thrown
+ * one does the same, losing a little each time, and settles back into drifting.
  *
  * Mutates the bubbles in place and returns them. A held bubble neither moves nor is moved.
  * Deliberately O(n²): there are a few of these, not a few hundred.
  */
 export function stepBubbles(list, w, h, dt) {
     if (!w || !h) return list;
+    // No bubble may cover more than its own radius at once, or a hard throw on a slow frame
+    // would pass straight through another. Drifting never needs more than the one step.
+    let fastest = 0;
+    for (const b of list) if (!b.dragging) fastest = Math.max(fastest, Math.hypot(b.vx, b.vy));
+    const steps = Math.min(16, Math.max(1, Math.ceil(fastest * dt / BUBBLE_RADIUS)));
+    for (let i = 0; i < steps; i += 1) stepOnce(list, w, h, dt / steps);
+    return list;
+}
+
+function stepOnce(list, w, h, dt) {
     for (const b of list) {
         if (b.dragging) continue;
         b.x += b.vx * dt;
         b.y += b.vy * dt;
-        if (b.x - b.r < 0) { b.x = b.r; b.vx = Math.abs(b.vx); }
-        if (b.x + b.r > w) { b.x = w - b.r; b.vx = -Math.abs(b.vx); }
-        if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy); }
-        if (b.y + b.r > h) { b.y = h - b.r; b.vy = -Math.abs(b.vy); }
+        if (b.x - b.r < 0) { b.x = b.r; b.vx = bounced(b.vx); }
+        if (b.x + b.r > w) { b.x = w - b.r; b.vx = -bounced(b.vx); }
+        if (b.y - b.r < 0) { b.y = b.r; b.vy = bounced(b.vy); }
+        if (b.y + b.r > h) { b.y = h - b.r; b.vy = -bounced(b.vy); }
+        settle(b, dt);
     }
     for (let i = 0; i < list.length; i += 1) {
         const a = list[i];
@@ -66,11 +160,19 @@ export function stepBubbles(list, w, h, dt) {
             b.x += nx * overlap; b.y += ny * overlap;
             const av = a.vx * nx + a.vy * ny;
             const bv = b.vx * nx + b.vy * ny;
-            a.vx += (bv - av) * nx; a.vy += (bv - av) * ny;
-            b.vx += (av - bv) * nx; b.vy += (av - bv) * ny;
+            const closing = av - bv;
+            // Overlapping but already parting — dropped on top of one another, or pressed
+            // together by an edge. Swapping again would send them back into each other.
+            if (closing <= 0) continue;
+            // Losing a little also means a thrown bubble that meets a resting one squarely
+            // keeps some way on, where a perfect swap would stop it dead.
+            const swap = closing > MAX_SPEED * 2 ? closing * (1 + KNOCK_KEEP) / 2 : closing;
+            a.vx -= swap * nx; a.vy -= swap * ny;
+            b.vx += swap * nx; b.vy += swap * ny;
         }
     }
-    return list;
+    // Being pushed off another bubble can put one through an edge.
+    for (const b of list) if (!b.dragging) clampBubble(b, w, h);
 }
 
 /**
@@ -78,8 +180,9 @@ export function stepBubbles(list, w, h, dt) {
  * reindeer, say — and has to know which side "in front" is. Only left or right: a skin can
  * flip a picture, and a finer heading would turn it round on every glancing collision.
  *
- * A bubble that is held, or drifting straight up or down, keeps the heading it had, so a
- * picture does not flip just because somebody picked the bubble up.
+ * A bubble that is held still, or drifting straight up or down, keeps the heading it had, so
+ * a picture does not flip just because somebody picked the bubble up. Carried sideways, it
+ * turns to face the way it is being taken.
  */
 export function headingOf(vx, previous = null) {
     if (vx < 0) return 'left';
@@ -111,6 +214,13 @@ export class BubblesField {
         this.tick = this.tick.bind(this);
         this.onVisibility = () => this.sync();
         document.addEventListener('visibilitychange', this.onVisibility);
+        // Asked for while a bubble is in the air, stillness should not wait for it to land.
+        this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+        this.reducedMotion.addEventListener('change', this.onVisibility);
+        // The chat shrinks under them when the window does, or the composer grows, and
+        // bubbles that are not moving would otherwise be left outside it.
+        this.resized = new ResizeObserver(() => this.clampAll());
+        this.resized.observe(layer);
     }
 
     /** Whether the bubbles should be moving. They are always shown; this is only motion. */
@@ -120,9 +230,8 @@ export class BubblesField {
     }
 
     sync() {
-        const reduced = typeof matchMedia === 'function'
-            && matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const run = this.wanted && !reduced && !document.hidden && this.bubbles.size > 0;
+        const run = this.wanted && !this.reducedMotion.matches && !document.hidden
+            && this.bubbles.size > 0;
         if (run && !this.frame) {
             this.clampAll();
             this.last = 0;
@@ -130,6 +239,8 @@ export class BubblesField {
         } else if (!run && this.frame) {
             cancelAnimationFrame(this.frame);
             this.frame = 0;
+            // A flight does not resume minutes later, when moving is allowed again.
+            for (const b of this.bubbles.values()) calm(b);
         }
     }
 
@@ -165,6 +276,9 @@ export class BubblesField {
             ...randomVelocity(),
             heading: null,
             dragging: false, moved: false, pointerId: null, startX: 0, startY: 0,
+            // While held: where on the bubble it was taken, where the pointer has been, how
+            // fast it is being carried sideways, and the drift it had before.
+            grabX: 0, grabY: 0, trail: [], carry: 0, before: null,
         };
         this.bubbles.set(id, b);
         this.setPhoto(id, photoUrl);
@@ -179,6 +293,7 @@ export class BubblesField {
         const b = this.bubbles.get(id);
         if (!b) return;
         this.bubbles.delete(id);
+        b.dragging = false;   // taken away mid-drag: letting go of it means nothing now
         b.el.classList.add('bubble-exit');
         setTimeout(() => b.el.remove(), 220);
         this.sync();
@@ -207,7 +322,7 @@ export class BubblesField {
         b.el.classList.toggle('label-left', b.x > (this.layer.clientWidth || 0) / 2);
         // Written only when it changes: this runs for every bubble on every frame, and an
         // attribute write restyles whatever a skin hangs off it.
-        const heading = headingOf(b.vx, b.heading);
+        const heading = headingOf(b.dragging ? b.carry : b.vx, b.heading);
         if (heading !== b.heading) {
             b.heading = heading;
             b.el.dataset.heading = heading;
@@ -223,38 +338,66 @@ export class BubblesField {
 
     wireDrag(b) {
         const el = b.el;
+        const mine = (event) => b.dragging && event.pointerId === b.pointerId;
         el.addEventListener('pointerdown', (event) => {
             if (event.button != null && event.button !== 0) return;
             event.preventDefault();
+            // A second finger on a bubble already held, or one on its way out.
+            if (b.dragging || this.bubbles.get(b.id) !== b) return;
+            const rect = this.layer.getBoundingClientRect();
             b.dragging = true;
             b.moved = false;
             b.startX = event.clientX;
             b.startY = event.clientY;
+            b.grabX = event.clientX - rect.left - b.x;
+            b.grabY = event.clientY - rect.top - b.y;
+            b.trail = [{ x: event.clientX, y: event.clientY, t: event.timeStamp }];
+            b.carry = 0;
+            b.before = { vx: b.vx, vy: b.vy };
             b.vx = 0; b.vy = 0;
             b.pointerId = event.pointerId;
             try { el.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
         });
         el.addEventListener('pointermove', (event) => {
-            if (!b.dragging || event.pointerId !== b.pointerId) return;
+            if (!mine(event)) return;
+            // Let go somewhere that never told us.
+            if (event.buttons === 0) { letGo(); return; }
+            b.trail = b.trail.filter((s) => event.timeStamp - s.t <= THROW_WINDOW);
+            b.trail.push({ x: event.clientX, y: event.clientY, t: event.timeStamp });
             const far = Math.hypot(event.clientX - b.startX, event.clientY - b.startY) > DRAG_THRESHOLD;
             if (!b.moved && far) b.moved = true;
             if (!b.moved) return;
             const rect = this.layer.getBoundingClientRect();
-            b.x = event.clientX - rect.left;
-            b.y = event.clientY - rect.top;
+            b.x = event.clientX - rect.left - b.grabX;
+            b.y = event.clientY - rect.top - b.grabY;
+            const { vx } = pointerVelocity(b.trail, event.timeStamp);
+            b.carry = Math.abs(vx) > CARRY_TURN ? vx : 0;
             this.place(clampBubble(b, rect.width, rect.height));
         });
-        const end = () => {
-            if (!b.dragging) return;
+        const release = () => {
             b.dragging = false;
             try { el.releasePointerCapture(b.pointerId); } catch { /* already released */ }
             b.pointerId = null;
-            // Dropped: off it goes again in a new direction. Not moved: it was a click.
-            if (b.moved) Object.assign(b, randomVelocity());
-            else this.onOpen(b.id);
         };
-        el.addEventListener('pointerup', end);
-        el.addEventListener('pointercancel', end);
+        el.addEventListener('pointerup', (event) => {
+            if (!mine(event)) return;
+            release();
+            // Not moved: it was a click, and it waits there beside what it opened.
+            if (!b.moved) { this.onOpen(b.id); return; }
+            // Thrown only if bubbles are moving at all; put down otherwise.
+            const thrown = this.frame ? throwVelocity(b.trail, event.timeStamp) : null;
+            Object.assign(b, thrown ?? driftFacing(b.heading));
+        });
+        // Taken away rather than let go of — the system claimed the touch, or the capture was
+        // lost. That is neither a click nor a throw: it carries on from wherever it got to.
+        const letGo = () => {
+            release();
+            Object.assign(b, b.moved ? driftFacing(b.heading) : b.before);
+        };
+        el.addEventListener('pointercancel', (event) => { if (mine(event)) letGo(); });
+        el.addEventListener('lostpointercapture', (event) => { if (mine(event)) letGo(); });
+        // A theme may put a picture in here, and a picture brings the browser's own drag.
+        el.addEventListener('dragstart', (event) => event.preventDefault());
         // The keyboard's way in: a focused bubble opens on Enter or Space like any button.
         el.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' || event.key === ' ') {
@@ -268,8 +411,8 @@ export class BubblesField {
         const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0.016);
         this.last = now;
         this.acc += dt;
-        if (this.acc >= FRAME_INTERVAL) {
-            const list = [...this.bubbles.values()];
+        const list = [...this.bubbles.values()];
+        if (this.acc >= FRAME_INTERVAL || list.some(isFlying)) {
             stepBubbles(list, this.layer.clientWidth, this.layer.clientHeight, this.acc);
             for (const b of list) if (!b.dragging) this.place(b);
             this.acc = 0;
@@ -281,6 +424,8 @@ export class BubblesField {
         cancelAnimationFrame(this.frame);
         this.frame = 0;
         document.removeEventListener('visibilitychange', this.onVisibility);
+        this.reducedMotion.removeEventListener('change', this.onVisibility);
+        this.resized.disconnect();
         for (const b of this.bubbles.values()) b.el.remove();
         this.bubbles.clear();
     }

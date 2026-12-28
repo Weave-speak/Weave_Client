@@ -118,3 +118,6 @@ way to get one.
 [MIT](LICENSE). The client is deliberately more permissive than the AGPL-3.0 server: a
 protocol needs clients, and nobody should have to open-source an app to talk to a Weave
 server.
+
+Strong noise suppression is [RNNoise](https://github.com/xiph/rnnoise) (BSD-3-Clause), in the
+WebAssembly build by [Shiguredo](https://github.com/shiguredo/rnnoise-wasm) (Apache-2.0).

@@ -1,13 +1,18 @@
 // The microphone chain: what sits between the device and the room.
 //
-//   device → [input gain 0–2×] → [optional: highpass → compressor → trim] → [noise gate]
-//            → destination → the producer's track
+//   device → [denoiser] → [input gain 0–2×] → [optional: highpass → compressor → trim]
+//            → [noise gate] → destination → the producer's track
 //
 // Chromium's own processing (echo cancellation, noise suppression, auto gain) runs
 // INSIDE getUserMedia, before this chain — those stay constraints. This chain adds the
-// three things constraints cannot do: a boost past unity for quiet microphones, a gate
-// with a threshold the user can SEE against a live meter, and an opt-in tone shaping that
-// stops one shouty person blasting the channel.
+// four things constraints cannot do: suppression strong enough for a fan (Chromium's own
+// stops at 18 dB), a boost past unity for quiet microphones, a gate with a threshold the
+// user can SEE against a live meter, and an opt-in tone shaping that stops one shouty person
+// blasting the channel.
+//
+// The denoiser comes FIRST, so everything after it works on a voice rather than on a voice
+// and a fan: the shaping lifts quiet sounds by about 6 dB and would lift the noise with
+// them, and the gate and its meter get a gap between "talking" and "not" to put a line in.
 //
 // The chain is built once and adjusted live: changing gain nudges an AudioParam, toggling
 // the gate flips a parameter, toggling the shaping rewires three nodes — nothing
@@ -15,6 +20,8 @@
 // That is worth protecting, and it is why the shaping is Web Audio rather than the codec
 // options the web app uses for the same feature: a codec option is negotiated once at
 // produce() time, so changing one costs a closed producer and a gap in the conversation.
+
+import { createDenoiser } from './denoiser.js';
 
 // ── the one number ───────────────────────────────────────────────────────────
 //
@@ -81,6 +88,52 @@ export function levelToDb(level) {
 export function gainToLinear(value) {
     const v = Math.max(0, Math.min(200, Number(value) ?? 100));
     return v / 100;
+}
+
+/** Below these, the raw microphone is not saying anything and the output is not carrying it. */
+const RAW_AUDIBLE = 0.02;
+const OUT_AUDIBLE = 0.002;
+/** With no gate, a level at the gate's input that must be heard at its output. */
+const PASSES_UNGATED = 0.004;
+/** At the gate's input, this is nothing at all. */
+const NOTHING = 0.0005;
+/** How many of a window's readings must have deserved to pass before silence is a fault. */
+const LOUD_READINGS = 3;
+
+/**
+ * Is the chain carrying the microphone, or has it died?
+ *
+ * "Loud microphone, silent output" used to be the whole test, and A CLOSED GATE LOOKS
+ * EXACTLY LIKE THAT. Somebody with a fan and a well-set gate who joined muted, unmuted, and
+ * said nothing for a second had the chain pulled out from under them: the gate,
+ * the input gain and the shaping all gone, the fan sent raw, and Settings still showing
+ * every one of them on. It read as the gate cancelling the noise suppression.
+ *
+ * So silence is judged against what the GATE was handed. If that was loud enough to pass and
+ * nothing came out, the graph is dead. If it was not, silence is the right answer and proves
+ * nothing either way.
+ *
+ * @param {object}   m
+ * @param {number}   m.raw        loudest raw reading in the window, on the RMS x4 meter
+ * @param {number}   m.out        loudest reading of the chain's output, on the same meter
+ * @param {number[]} m.judged     readLevel() at each sample: the peak at the gate's input
+ * @param {number|null} m.gateLevel  the gate's threshold as a linear peak, null when it is off
+ * @param {boolean}  m.denoising  whether the voice is going through the denoiser
+ * @param {number}   m.gain       the input gain, linear
+ * @returns {'quiet'|'alive'|'dead'|'unsure'}
+ */
+export function chainVerdict({ raw, out, judged = [], gateLevel = null, denoising = false, gain = 1 }) {
+    if (raw < RAW_AUDIBLE) return 'quiet';
+    if (out >= OUT_AUDIBLE) return 'alive';
+    // Several readings and not one: the two meters do not see quite the same instant, so a
+    // single key press can land in one and miss the other.
+    const bar = gateLevel ?? PASSES_UNGATED;
+    if (judged.filter((level) => level >= bar).length >= LOUD_READINGS) return 'dead';
+    // Nothing is even reaching the gate. A denoiser that removed a fan, or a gain slider at
+    // zero, does that honestly; otherwise the graph is broken further up. (A denoiser that
+    // has itself died is noticed by its heartbeat, in denoiser.js.)
+    if (!denoising && gain >= 0.05 && judged.every((level) => level < NOTHING)) return 'dead';
+    return 'unsure';
 }
 
 /**
@@ -189,14 +242,20 @@ export async function createMicChain(context, micStream, {
     gateEnabled = false,
     gateThresholdDb = -40,
     optimize = false,
+    denoise = false,
     onTelemetry = () => {},
+    onDenoiserUnavailable = () => {},
+    log = () => {},
+    makeDenoiser = createDenoiser,
 } = {}) {
     const [rawTrack] = micStream.getAudioTracks();
     const fallback = {
         track: rawTrack,
         processed: false,
         optimized: false,
-        setGain() {}, setGate() {}, setThresholdDb() {}, setOptimize() {},
+        setGain() {}, setGate() {}, setThresholdDb() {}, setOptimize() {}, setDenoise() {},
+        denoiser: { status: denoise ? 'unavailable' : 'off' },
+        denoiserSettled: Promise.resolve(),
         // Null rather than 0: "no reading" and "silence" are different answers, and the
         // caller meters the raw track itself when there is no chain to ask.
         readLevel() { return null; },
@@ -308,12 +367,63 @@ export async function createMicChain(context, micStream, {
 
         const [track] = destination.stream.getAudioTracks();
         if (!track) return fallback;
+
+        // THE DENOISER, spliced in between the source and the input gain once it is known to
+        // be running and out again if it stops — denoiser.js decides when. While it is only
+        // being tried it hangs off the source beside the live path, pulled through a silent
+        // gain because an engine need not run a node that leads nowhere.
+        let denoiser = null;
+        let denoiserProbe = null;
+        let denoising = false;
+        function routeThroughDenoiser(on) {
+            if (on === denoising) return;
+            denoising = on;
+            if (on) {
+                source.disconnect(gainNode);
+                denoiser.node.connect(gainNode);
+            } else {
+                denoiser.node.disconnect(gainNode);
+                source.connect(gainNode);
+            }
+        }
+        function setDenoise(enabled) {
+            const on = Boolean(enabled);
+            if (on === Boolean(denoiser)) return;
+            if (on) {
+                denoiser = makeDenoiser(context, {
+                    log,
+                    attach(node) {
+                        denoiserProbe = context.createGain();
+                        denoiserProbe.gain.value = 0;
+                        source.connect(node);
+                        node.connect(denoiserProbe);
+                        denoiserProbe.connect(destination);
+                    },
+                    onLive: routeThroughDenoiser,
+                    onUnavailable: onDenoiserUnavailable,
+                });
+                return;
+            }
+            // Off also stops it, so nobody pays for a network they are not using.
+            routeThroughDenoiser(false);
+            if (denoiser.node) { try { source.disconnect(denoiser.node); } catch { /* never attached */ } }
+            denoiser.stop();
+            try { denoiserProbe?.disconnect(); } catch { /* idem */ }
+            denoiser = null;
+            denoiserProbe = null;
+        }
+        setDenoise(denoise);
         console.warn('[weave] mic chain active (gate wired, telemetry on)');
 
         return {
             track,
             processed: true,
             get optimized() { return shaped; },
+            /** What became of the strong suppression: off, starting, on or unavailable. */
+            get denoiser() { return { status: denoiser?.status ?? 'off' }; },
+            /** Resolves once the denoiser is running, or is known not to be going to. */
+            get denoiserSettled() { return denoiser?.settled ?? Promise.resolve(); },
+            setDenoise,
             /**
              * The level the gate is judging, right now, as a linear peak 0–1.
              *
@@ -345,6 +455,7 @@ export async function createMicChain(context, micStream, {
                 if (on !== shaped) wire(on);
             },
             stop() {
+                setDenoise(false);
                 try { source.disconnect(); } catch { /* closing */ }
                 try { gainNode.disconnect(); } catch { /* closing */ }
                 try { shaping?.highpass.disconnect(); } catch { /* closing */ }

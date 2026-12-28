@@ -6,7 +6,7 @@ a protocol needs clients, and nobody should have to open-source their app to tal
 Weave server. One source tree, three builds — browser (`npm run build`), Electron desktop
 (`npm run build:desktop`), and the guided phone app (`npm run build:guided`, below).
 
-Current release: **0.1.84**. Windows installers are published to GitHub Releases, unsigned,
+Current release: **0.1.85**. Windows installers are published to GitHub Releases, unsigned,
 so SmartScreen warns until a certificate exists.
 
 ## Commands
@@ -31,7 +31,8 @@ src/               the app — shared by both builds
   main.js          renderer entry
   net/link.js      websocket, heartbeat, reconnect, link state
   media/           voice.js (mediasoup: produce/consume, mute, deafen, screen share)
-                   chain.js gate-worklet.js mute-policy.js presets.js
+                   chain.js gate-worklet.js denoiser.js denoise-worklet.js
+                   mute-policy.js presets.js
   room/            index.js — the big one, ~2.1k lines: stage, chat, controls, WS events
                    stage-paint.js state.js shell.js messages.js history.js
                    embeds.js mentions.js icons.js
@@ -65,6 +66,7 @@ holds the app log. Fatal startup errors go to `%TEMP%\weave\startup-crash.log`.
 | Colors, spacing, radii | `src/styles/tokens.css` |
 | The strands — speaking strings, the room background, the sign-in screen | `src/ui/loom.js`, `src/ui/weave-background.js`, `src/ui/join-background.js` |
 | Screen share quality, and the chooser that asks for it | `src/media/presets.js`, `shareSetupView` in `src/room/views/stage.js` |
+| Strong noise suppression (RNNoise) | `src/media/denoise-worklet.js` (audio thread), `src/media/denoiser.js` (when it may be trusted), spliced in by `src/media/chain.js`; compare by ear in `dev/mic.html` |
 | Slash commands (`/roll`), the offer while typing one | `src/room/commands.js` |
 | Priority speaker ducking, per-person volume | `src/media/listen-policy.js` (decides), `applyListen` in `src/media/voice.js` (writes) |
 | "Test my setup" in Voice & Audio | `src/media/mic-test.js` |
@@ -103,6 +105,17 @@ holds the app log. Fatal startup errors go to `%TEMP%\weave\startup-crash.log`.
   broke every LAN client, and no amount of reading signalling code would have shown it.
 - **Processed mic tracks can be silently empty in Chromium** (worklet + MediaStreamSource).
   Always verify a track carries audio rather than assuming the graph works.
+- **A closed noise gate looks exactly like a dead audio graph**: loud microphone, silent
+  output. `verifyChainCarries()` used to act on that alone and swapped in the raw microphone
+  for anybody with a fan and a well-set gate. `chainVerdict()` judges against the level at the
+  gate's input instead.
+- **`applyConstraints` on a live microphone reports success and changes nothing** for noise
+  suppression, echo cancellation and gain. Use `reopenMicrophone()`, which lets go of the old
+  capture first: two captures of one device share the FIRST one's processing. And whatever produces the
+  microphone again must send the CHAIN's track, never the device's.
+- **Strong suppression runs INSTEAD of the browser's, not after it.** Stacked, a loud fan cost
+  the voice 7 dB and changed its sound. So a denoiser that cannot run means reopening the
+  microphone with the browser's on: `useBrowserSuppression()` in `voice.js`.
 - **`backdrop-filter` over a fullscreen video is not free.** The LIVE badge and the stream
   pill both sit inside `.tile`, both asked for a blur, and a backdrop-filter descendant forces
   each decoded frame through a render surface instead of a compositor overlay. Invisible at

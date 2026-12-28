@@ -72,14 +72,38 @@ export function micCodecOptions() {
  * it (crackling), a 10 ms buffer with no headroom (popping), and a channel count the chain
  * already handles. The three flags are what shipped for every version people liked.
  */
-export function micConstraints(prefs = {}) {
+export function micConstraints(prefs = {}, { denoiserFailed = false } = {}) {
     return {
         echoCancellation: prefs.echoCancellation !== false,
-        noiseSuppression: prefs.noiseSuppression !== false,
+        // NOT under Strong: one suppressor or the other. Measured with a loud fan, the
+        // browser's took 7 dB off the voice along with the noise and audibly changed it, and
+        // the denoiser after it could only work on what was left; alone, it leaves the voice
+        // nearly as it was. The exception is a denoiser that cannot run, because then this is
+        // all there is — see useBrowserSuppression in voice.js.
+        noiseSuppression: prefs.noiseMode === 'standard'
+            || ((prefs.noiseMode ?? DEFAULT_NOISE_MODE) === 'strong' && denoiserFailed),
         autoGainControl: prefs.autoGainControl !== false,
         ...(prefs.micDevice ? { deviceId: { exact: prefs.micDevice } } : {}),
     };
 }
+
+/**
+ * Whether going from one set of preferences to another means opening the microphone again.
+ *
+ * Asked of the constraints themselves rather than of a list of setting names, so a flag added
+ * above cannot be forgotten here.
+ */
+export const needsReopen = (before, after) =>
+    JSON.stringify(micConstraints(before)) !== JSON.stringify(micConstraints(after));
+
+/**
+ * How noise is suppressed: 'strong' is the denoiser in our own chain, 'standard' the
+ * browser's. Strong is what everybody gets: the browser's stops at 18 dB whatever the noise,
+ * which leaves a fan plainly audible, and "people's fans come through" was the complaint.
+ * Where the denoiser cannot run it amounts to 'standard', and Settings says so.
+ */
+export const NOISE_MODES = Object.freeze(['strong', 'standard', 'off']);
+export const DEFAULT_NOISE_MODE = 'strong';
 
 /** The errors a microphone request gives when the device asked for is not there. */
 export const isMissingDevice = (err) => err?.name === 'OverconstrainedError' || err?.name === 'NotFoundError';

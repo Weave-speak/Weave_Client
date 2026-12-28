@@ -19,6 +19,7 @@ import { VERSION, platform } from '../platform/index.js';
 import { DEFAULT_SHARE_QUALITY, DEFAULT_SHARE_CONTENT, legacyShareChoice } from '../media/presets.js';
 import { DEFAULT_LOOM_MODE } from '../ui/loom.js';
 import { dbToMeterPercent } from '../media/chain.js';
+import { DEFAULT_NOISE_MODE } from '../media/audio-options.js';
 import { playCue } from '../media/cue.js';
 import { bindingFromKeydown, bindingError, labelFor } from '../ui/hotkey.js';
 import { startLoads, settleWithin, singleFlight, LOAD_PANELS, OPEN_GRACE_MS } from './loading.js';
@@ -30,7 +31,7 @@ import { themesSection, adminThemesPanel } from './themes.js';
 import {
     settingsFrame, profilePanel, voicePanel, appearancePanel, invitesPanel, inviteMessage, sessionsPanel,
     securityPanel, bugPanel, placeholderPanel, sectionById, PLACEHOLDER_REASONS, notificationsPanel,
-    micTestView,
+    micTestView, noiseModeNote,
 } from './panels.js';
 import { runMicTest } from '../media/mic-test.js';
 
@@ -52,7 +53,8 @@ export const DEFAULTS = {
     // with — see ui/hotkey.js. Ctrl+Shift+M is what people expect a mute toggle to be.
     pushToMute: false,
     pushToMuteKey: 'Control+Shift+KeyM',
-    noiseSuppression: true,
+    // strong, standard or off: see media/audio-options.js.
+    noiseMode: DEFAULT_NOISE_MODE,
     echoCancellation: true,
     autoGainControl: true,
     staticBackground: false,
@@ -114,6 +116,13 @@ export function readPrefs(serverId) {
             prefs.shareQuality = carried.quality;
             prefs.shareContent = carried.content;
         }
+    }
+
+    // Noise suppression was a switch before it was a choice of three. Somebody who switched
+    // it off meant it — an instrument, a studio microphone — and must not find it on, and
+    // stronger. Everybody else has the new default.
+    if (store.get('noiseMode', null) === null && store.get('noiseSuppression', null) === false) {
+        prefs.noiseMode = 'off';
     }
     return prefs;
 }
@@ -391,6 +400,14 @@ export function createSettings({
         });
 
         wirePanel();
+    }
+
+    /** Whether Strong is really running, under the choice that asks for it. */
+    function paintNoiseNote() {
+        const line = $('#noiseModeNote', modal.element);
+        if (!line) return;
+        const text = noiseModeNote(prefs.noiseMode, getActiveMicrophone?.()?.denoiser);
+        if (line.textContent !== text) line.textContent = text;
     }
 
     /** What the live track ACTUALLY captures, next to what was asked for. */
@@ -1328,6 +1345,7 @@ export function createSettings({
 
     function wirePanel() {
         paintActiveMic();
+        paintNoiseNote();
         wireMicTest();
         wireAdminPanel();
         wireThemes();
@@ -1380,6 +1398,9 @@ export function createSettings({
         if (fill) {
             const onLevel = (event) => {
                 const { db } = event.detail ?? {};
+                // On the meter's tick because the answer arrives a moment after the choice:
+                // the denoiser has to be running before it can be said to be.
+                paintNoiseNote();
                 // The meter axis IS the sensitivity slider's axis — same function, imported
                 // rather than reimplemented. This panel used to carry its own copy of the
                 // arithmetic, against a scale the gate had never used, and the bar and the

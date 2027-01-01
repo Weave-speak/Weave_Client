@@ -4,7 +4,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractUrls, parseProviderUrl, embedFor } from '../src/room/embeds.js';
+import { extractUrls, parseProviderUrl, embedFor, embedThumb } from '../src/room/embeds.js';
+import { messageList } from '../src/room/views/timeline.js';
 
 test('urls are found, deduplicated, and stripped of trailing punctuation', () => {
     assert.deepEqual(
@@ -58,4 +59,46 @@ test('embedFor picks the first embeddable link and carries its source url', () =
     assert.equal(e.provider, 'youtube');
     assert.equal(e.url, 'https://youtu.be/dQw4w9WgXcQ');
     assert.equal(embedFor('nothing to see'), null);
+});
+
+/* ── the picture on the card ─────────────────────────────────────────────── */
+
+const TWEET = 'https://x.com/Tesla/status/2138675713834365309';
+const card = (url, extra = {}) => messageList([{
+    kind: 'message', id: 'm1', at: '10:59', text: url, embed: parseProviderUrl(url), ...extra,
+}]);
+
+test('a picture is known from the link alone, before the server says anything', () => {
+    assert.equal(embedThumb(parseProviderUrl('https://youtu.be/dQw4w9WgXcQ')),
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+    assert.equal(embedThumb(parseProviderUrl(TWEET)),
+        'https://jf.x.com/images/media-preview/2138675713834365309');
+});
+
+test('a picture that failed gives way to the next, and then to none', () => {
+    const embed = parseProviderUrl(TWEET);
+    const failed = new Set([embed.thumbnails[0]]);
+    assert.equal(embedThumb(embed, null, failed), 'https://jf.x.com/images/post/2138675713834365309.png');
+    failed.add(embed.thumbnails[1]);
+    assert.equal(embedThumb(embed, null, failed), null);
+    assert.equal(embedThumb(embed, { image: 'https://cdn.example/a.jpg' }, failed), 'https://cdn.example/a.jpg');
+});
+
+test('the page itself is never mistaken for its picture', () => {
+    // What the server really answers for a post whose og: tags it was not given.
+    const embed = parseProviderUrl(TWEET);
+    const failed = new Set(embed.thumbnails);
+    assert.equal(embedThumb(embed, { url: TWEET, image: TWEET }, failed), null);
+    const insta = 'https://www.instagram.com/reel/Cabc123XYZ_/';
+    assert.equal(embedThumb(parseProviderUrl(insta), { url: insta, image: insta }), null);
+});
+
+test('the card shows its picture, or stands plainly without one', () => {
+    assert.match(card(TWEET), /<img class="embed-thumb" src="https:\/\/jf\.x\.com\/images\/media-preview\/2138675713834365309"/);
+    assert.doesNotMatch(card(TWEET), /no-thumb/);
+
+    const bare = card(TWEET, { failedThumbs: new Set(parseProviderUrl(TWEET).thumbnails) });
+    assert.match(bare, /class="video-embed no-thumb"/);
+    assert.doesNotMatch(bare, /embed-thumb|embed-veil/);
+    assert.match(bare, /data-embed-play="m1"/, 'still playable without a picture');
 });

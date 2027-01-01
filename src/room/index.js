@@ -16,6 +16,10 @@ import { rail, dmSearchView, dmSearchResults } from './views/rail.js';
 import { messageList, typingLine, voiceNoticeMarkup, emptyState, roomGlyph } from './views/timeline.js';
 import { createRoomState } from './state.js';
 import { WeaveBackground, createMessageNoise, voiceNoise } from '../ui/weave-background.js';
+import { SnowGlobe } from '../ui/snow-globe.js';
+import { throwSnowball, clearSnowballs } from '../ui/snowball.js';
+import { createFrost } from '../ui/frost.js';
+import { createIdleReporter } from './idle.js';
 import { LoomRenderer } from '../ui/loom.js';
 import { createVoiceTraces } from '../ui/voice-trace.js';
 import { createVoice } from '../media/voice.js';
@@ -41,9 +45,11 @@ import { createModal } from '../ui/modal.js';
 import { platform } from '../platform/index.js';
 import { userHue } from '../ui/hue.js';
 import { canvasTheme } from '../theme/canvas.js';
+import { skinHas } from '../theme/apply.js';
 import { mentionQuery, matchMentions, insertMention } from './mentions.js';
 import {
     parseCommand, commandQuery, matchCommands, completeCommand, resultItem, refusalItem, COMMAND_REFUSALS,
+    SNOWBALL, snowballAim, snowballTarget, snowballItem,
 } from './commands.js';
 import {
     freshHistory, advanceHistory, nextPageQuery, shouldLoadOlder, shouldTrim, rewindHistory, TRIM_KEEP,
@@ -110,6 +116,7 @@ const BUNDLED_CUE_URLS = {
     mute: new URL('../assets/sounds/mic_mute.ogg', import.meta.url).href,
     unmute: new URL('../assets/sounds/mic_unmute.ogg', import.meta.url).href,
     message: new URL('../assets/sounds/new_text.ogg', import.meta.url).href,
+    snowball: new URL('../assets/sounds/snowball.ogg', import.meta.url).href,
 };
 
 export function createRoom({ mount, api, link, user, server, features = [], onSignedOut, themes = null }) {
@@ -162,7 +169,18 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
 
     // A skin changes what every view draws with — icons, the canvases' hues, which motion
     // it allows — so a change of skin is a repaint and a fresh look at the motion plan.
-    const onThemeChanged = () => { repaint(); applyMotionPrefs(); };
+    const onThemeChanged = () => {
+        repaint();
+        // Nobody is left with snow to wipe off by a skin that has none.
+        if (!skinHas('snowball')) clearSnowballs();
+        // The skin may want the other picture behind the conversation.
+        if (background && backgroundScene !== canvasTheme.scene) {
+            background.destroy();
+            background = null;
+            startBackground();
+        }
+        applyMotionPrefs();
+    };
     window.addEventListener('weave:theme-changed', onThemeChanged);
     // A skin's widgets see only this: hues and levels of whoever is in the call, and the
     // three facts about your own call. Never a name, a message or a channel.
@@ -219,6 +237,10 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
     // and for ever on a server without the module — so every slash stays plain text.
     const canCommand = features.includes('module.slash-commands');
     let slashCommands = [];
+    // And /snowball, which is ours: there while this skin has snowballs and the server passes
+    // them on. See commands.js for who is told what.
+    const canThrow = features.includes('module.snowball');
+    const commandsNow = () => (canThrow && skinHas('snowball') ? [...slashCommands, SNOWBALL] : slashCommands);
     // The command just sent, until its result or its refusal comes back. An error frame
     // does not say which request it answers, so a refusal is recognised by its code and
     // by arriving while this is set.
@@ -1122,6 +1144,7 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
                     canReact: canReact && !inDm,
                     embedPlaying: playingEmbeds.has(i.id),
                     previewDismissed: dismissedPreviews.has(i.id),
+                    failedThumbs,
                 }
                 : i)));
         // Written only when it differs from what is already there. repaint() runs for every
@@ -1160,10 +1183,14 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
         return level;
     }
 
+    let backgroundScene = null;   // which of the two renderers `background` is
+
     function startBackground() {
         const canvas = $('#roomBg', mount);
         if (!canvas) return;
-        background = new WeaveBackground(canvas, {
+        backgroundScene = canvasTheme.scene;
+        const Scene = backgroundScene === 'snow-globe' ? SnowGlobe : WeaveBackground;
+        background = new Scene(canvas, {
             maxFps: BACKGROUND_FPS,
             // The cached roster rather than `state.people` or `toShell()`: this is read on
             // every frame drawn, and either of those rebuilds and sorts the whole member
@@ -1435,6 +1462,35 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
             const { channelId } = pendingCommand;
             pendingCommand = null;
             if (channelId) state.addMessage(channelId, refusalItem(msg.message));
+            return;
+        }
+
+        if (msg.type === 'snowball:thrown') {
+            const channelId = pendingCommand?.channelId ?? state.raw.viewChannelId ?? state.raw.currentChannelId;
+            pendingCommand = null;
+            const self = msg.to?.userId === state.raw.me?.id;
+            const name = msg.to?.displayName || msg.to?.username || 'them';
+            if (channelId) {
+                state.addMessage(channelId, snowballItem('You', self
+                    ? 'threw a snowball at yourself.'
+                    : `threw a snowball at ${name}. It hits if their theme has snowballs too.`));
+            }
+            return;
+        }
+        if (msg.type === 'snowball:hit') {
+            // Ours to decide, and nobody is told which way it went.
+            if (!skinHas('snowball')) return;
+            throwSnowball({
+                wipe: true,
+                onHit: () => {
+                    // Deafened is a promise of silence, and this is a sound like any other.
+                    if (!state.raw.peers.get(state.raw.selfCid)?.deafened) playBundledCue('snowball');
+                },
+            });
+            const channelId = state.raw.viewChannelId ?? state.raw.currentChannelId;
+            if (channelId && msg.by?.userId !== state.raw.me?.id) {
+                state.addMessage(channelId, snowballItem(msg.by?.displayName || msg.by?.username || 'Someone', 'hit you with a snowball.'));
+            }
             return;
         }
 
@@ -1970,6 +2026,9 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
     // app: a preview is decoration, and remembering every dismissal forever would be a
     // store with no way to see or undo what is in it.
     const dismissedPreviews = new Set();
+    // Video-card pictures that did not load, by address. The view moves on to the next
+    // candidate, and a repaint does not go back to ask for one already known to be missing.
+    const failedThumbs = new Set();
 
     // url -> objectURL for auth-gated images, so each image is fetched once — within a
     // budget, and never dropping one that is on screen. See blob-urls.js.
@@ -2214,6 +2273,14 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
     /* ── what the user does ──────────────────────────────────────────────── */
 
     function wire() {
+        // Captured, because an image's error event does not bubble.
+        mount.addEventListener('error', (event) => {
+            if (!event.target.matches?.('img.embed-thumb')) return;
+            // The attribute, not .src: the browser may have respelled the address.
+            failedThumbs.add(event.target.getAttribute('src'));
+            paint();
+        }, true);
+
         mount.addEventListener('click', (event) => {
             const dmTile = event.target.closest('[data-dm]');
             if (dmTile) {
@@ -2839,14 +2906,15 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
 
     /** Returns whether the caret is in a command name at all, offered or not. */
     function updateCommandOffer(input) {
-        const found = canCommand && slashCommands.length && !state.raw.activeDmId
+        const commands = commandsNow();
+        const found = commands.length && !state.raw.activeDmId
             ? commandQuery(input.value, input.selectionStart ?? input.value.length)
             : null;
         if (!found) {
             if (commandOffer) { commandOffer = null; paintCommandPop(); }
             return false;
         }
-        const items = matchCommands(found.query, slashCommands);
+        const items = matchCommands(found.query, commands);
         const keep = commandOffer?.items[commandOffer.index]?.name;
         commandOffer = items.length
             ? { items, index: Math.max(0, items.findIndex((c) => c.name === keep)) }
@@ -3387,6 +3455,24 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
         commandOffer = null;
         paintCommandPop();
 
+        // A snowball is thrown at somebody, so it is answered here when the name is nobody's.
+        // Without a skin that has them it is explained, where the server could have passed it
+        // on: sending "/snowball @Moth" to the room as a message would only look like a fault.
+        const aim = canThrow && !state.raw.activeDmId && !attachment ? snowballAim(body) : null;
+        if (aim !== null) {
+            const channelId = state.raw.viewChannelId ?? state.raw.currentChannelId;
+            const { person, error } = skinHas('snowball')
+                ? snowballTarget(aim, state.people)
+                : { error: 'Snowballs come with a theme that has them, such as Winter. Pick one in Settings → Appearance.' };
+            if (error) {
+                if (channelId) state.addMessage(channelId, { ...refusalItem(error), icon: 'snowball' });
+                return;
+            }
+            pendingCommand = { at: Date.now(), channelId };
+            link.send('snowball:throw', { to: person.id });
+            return;
+        }
+
         // A command is its own request, not a message: the server answers it with a
         // result line for the channel rather than storing what was typed. Not in a DM,
         // where there is no room to announce a roll to, and not with a picture attached,
@@ -3479,6 +3565,23 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
         paint();
     }
 
+    function watchingVideo() {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+        return [...videoStreams.keys()].some((key) => !key.startsWith('self:') || watchingSelf.has(key));
+    }
+
+    // Frost on the window while nobody is at it, under a skin that has it. Idle is what the
+    // whole computer says where it can be asked, so that typing in another window is not
+    // idle; elsewhere it is how long since anybody touched Weave.
+    const idle = createIdleReporter({ platform, isWatchingVideo: watchingVideo });
+    const frost = createFrost({
+        idleMs: () => (watchingVideo() ? 0 : idle.current()),
+        wanted: () => {
+            if (!windowState.visible) return null;
+            return skinHas('frost') && !prefs.staticBackground && !document.fullscreenElement;
+        },
+    });
+
     return {
         start,
         get state() { return state; },
@@ -3495,10 +3598,7 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
          * or your own camera's mirror, is not evidence of anything. The visibility check
          * keeps a minimised window from claiming attention it does not have.
          */
-        isWatchingVideo() {
-            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
-            return [...videoStreams.keys()].some((key) => !key.startsWith('self:') || watchingSelf.has(key));
-        },
+        isWatchingVideo: watchingVideo,
 
         destroy() {
             document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -3522,6 +3622,8 @@ export function createRoom({ mount, api, link, user, server, features = [], onSi
             outgoingThreadId = null;
             stopRingback();
             voice.stop();
+            frost.destroy();
+            clearSnowballs();
             background?.destroy();
             loom?.destroy();
             bubbleRoom?.destroy();

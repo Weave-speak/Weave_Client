@@ -15,6 +15,12 @@ export function extractUrls(text) {
 /**
  * The providers whose players may be embedded, each mapped to the iframe URL of its
  * OFFICIAL embed surface. Anything unrecognised gets a preview card at most.
+ *
+ * `thumbnails` are pictures whose address follows from the id alone, best first. They
+ * exist because the server's preview cannot supply one for either site: X serves its
+ * og: tags only to crawlers it knows by name, and YouTube's sit past the point where the
+ * server stops reading. X's addresses are not documented, so they may one day stop
+ * answering — which is why a picture that fails is moved past rather than relied on.
  */
 export function parseProviderUrl(raw) {
     let url;
@@ -33,6 +39,8 @@ export function parseProviderUrl(raw) {
             provider: 'youtube',
             label: 'YouTube',
             embedUrl: `https://www.youtube-nocookie.com/embed/${id}${start ? `?start=${start}` : ''}`,
+            // hqdefault, not maxresdefault: every video has the first, only some the second.
+            thumbnails: [`https://i.ytimg.com/vi/${id}/hqdefault.jpg`],
         };
     }
 
@@ -43,6 +51,12 @@ export function parseProviderUrl(raw) {
             provider: 'x',
             label: 'X',
             embedUrl: `https://platform.twitter.com/embed/Tweet.html?id=${m[1]}&theme=dark&dnt=true`,
+            thumbnails: [
+                // The post's own photo or video frame: a 404 when it has neither.
+                `https://jf.x.com/images/media-preview/${m[1]}`,
+                // The post itself drawn as a picture, which a text-only one has too.
+                `https://jf.x.com/images/post/${m[1]}.png`,
+            ],
         };
     }
 
@@ -67,6 +81,19 @@ export function parseProviderUrl(raw) {
     }
 
     return null;
+}
+
+/**
+ * The picture for a video card: the first candidate that has not already failed to load,
+ * or null when there is none left and the card should stand without one.
+ *
+ * The server's image comes last, and not at all when it is itself a post or a video.
+ * Finding no og:image, the server answers with the address of the PAGE, and an <img>
+ * pointed at a web page is exactly the black block this function exists to prevent.
+ */
+export function embedThumb(embed, preview = null, failed = new Set()) {
+    const fromServer = preview?.image && !parseProviderUrl(preview.image) ? [preview.image] : [];
+    return [...(embed?.thumbnails ?? []), ...fromServer].find((src) => !failed.has(src)) ?? null;
 }
 
 /** The first embeddable link in a body, with the URL it came from. */

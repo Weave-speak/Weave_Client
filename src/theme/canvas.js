@@ -13,6 +13,7 @@ export const CANVAS_DEFAULTS = Object.freeze({
     lightness: 0,     // added to every strand's lightness: a light skin needs darker strings
     loom: 'on',       // the strings beside the people in your room
     background: 'on', // the strands behind the conversation
+    scene: 'strands', // what those strands are: 'strands', or 'snow-globe' (ui/snow-globe.js)
     scheme: 'dark',   // whether the page behind everything is dark or light
 });
 
@@ -25,6 +26,7 @@ export function setCanvasTheme(c = {}) {
     canvasTheme.lightness = Number.isInteger(c.lightness) ? c.lightness : 0;
     canvasTheme.loom = c.loom === 'off' ? 'off' : 'on';
     canvasTheme.background = c.background === 'off' ? 'off' : 'on';
+    canvasTheme.scene = c.scene === 'snow-globe' ? 'snow-globe' : 'strands';
     canvasTheme.scheme = c.scheme === 'light' ? 'light' : 'dark';
 }
 

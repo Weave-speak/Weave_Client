@@ -7,6 +7,30 @@ All notable changes to Weave Client are recorded here. The format follows
 The newest entries are what the app shows under **What's new** after it updates, so they are
 written for the people using it rather than for the people building it.
 
+## [Unreleased]
+
+## [0.1.86] - 2027-01-01
+
+### Added
+- **Themes can put a snow globe behind the chat.** There is a snowman in it for everybody who
+  is online, each with a lantern in their own colour. The snow lies still until somebody
+  talks, swirls while they do, and drifts back down when it goes quiet. It follows the time of
+  day where you are, with northern lights at night and the real moon in tonight's phase. The
+  new Winter theme uses it.
+- **Snowballs.** With a theme that has them, such as Winter, one hits your screen when Weave
+  opens, and you can throw them: type **/snowball @name** in a text channel. It hits if their
+  theme has snowballs too, with a soft splat they can hear unless they are deafened. Nobody is
+  told which theme you use. Been hit? Click the middle of the snow to wipe it off. With
+  reduced motion on your device the snow just fades in and out.
+- **Frost.** Under a theme that has it, ice creeps in from the edges of the window after you
+  have been away for three minutes, and melts as soon as you are back.
+
+### Fixed
+- **Links to X and YouTube show their picture.** The card under the message was a
+  black block with a play button on it. It now shows the video's own frame, and a post with
+  no photo or video shows the post itself. If a site has no picture to give, you get a plain
+  card rather than a black one.
+
 ## [0.1.85] - 2026-12-28
 
 ### Added

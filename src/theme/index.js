@@ -18,6 +18,7 @@ import {
     applyBoot, applySkin, removeSkin, activeSkin, protectedProblems, setSkinMotion,
 } from './apply.js';
 import { setWidgetHost } from './script-host.js';
+import { throwSnowball, clearSnowballs } from '../ui/snowball.js';
 import {
     listInstalled, getPack, putPack, deletePack, readChoice, writeChoice,
     scriptsAllowed, setScriptsAllowed, readBoot, writeBoot, clearBoot,
@@ -31,6 +32,17 @@ export const appShape = () => (platform.target === 'mobile' ? 'phone' : 'desktop
 // Safe mode: this session only, the built-in look, whatever is chosen. Held at module level
 // because it must outlive sign-out and survive into the next room.
 let safeMode = false;
+
+// The snowball a skin opens with. Once each time Weave starts, as soon as the skin is on: from
+// the start-up cache normally, or when it is first put on. Never again until the next start,
+// so signing out and in, or an administrator changing a theme, does not throw another.
+let opened = false;
+function openWith(effects) {
+    if (opened || !effects?.includes?.('snowball')) return;
+    opened = true;
+    // A moment for the window to be on screen, or it would hit before anybody saw it thrown.
+    setTimeout(() => { if (!safeMode) throwSnowball({ centred: true }); }, 500);
+}
 
 /** Tell the native window what colour to be. Quietly nothing where there is no window. */
 function setChrome(chrome) {
@@ -46,6 +58,7 @@ export function bootTheme() {
     const enterSafeMode = () => {
         if (safeMode) return;
         safeMode = true;
+        clearSnowballs();
         removeSkin();
         setChrome(BUILTIN_CHROME);
         try { window.dispatchEvent(new CustomEvent('weave:theme-safe-mode')); } catch { /* no DOM */ }
@@ -61,7 +74,10 @@ export function bootTheme() {
     try { asked = platform.theme?.consumeSafeMode?.() ?? false; } catch { /* no bridge */ }
     if (asked === true) { safeMode = true; return; }
     const boot = readBoot();
-    if (boot && applyBoot(boot)) setChrome(boot.chrome);
+    if (boot && applyBoot(boot)) {
+        setChrome(boot.chrome);
+        openWith(boot.effects);
+    }
     if (asked && typeof asked.then === 'function') {
         asked.then((yes) => { if (yes) enterSafeMode(); }).catch(() => {});
     }
@@ -172,6 +188,7 @@ export function createThemes({ api, server, features = [], isAdmin = false, onNo
             widgetSource: () => widgetSource?.(),
         });
         if (!preview) writeBoot({ ...boot, rev: rec.rev });
+        openWith(boot.effects);
         setChrome(boot.chrome);
         // Promised, then checked: the controls nobody may lose have to be usable.
         afterLayout(() => verify(`${key}@${rec.rev}`, rec.name, preview));

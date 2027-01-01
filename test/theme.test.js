@@ -194,3 +194,27 @@ test('the admin panel offers upload, default, try and an armed remove', () => {
     assert.match(html, /Remove for everyone\?/);
     assert.match(adminThemesPanel(view({ available: false })), /themes module/);
 });
+
+test('a skin may ask for the snow globe and the snowball, and only for what there is', () => {
+    const ok = validateManifest(manifest({ canvas: { scene: 'snow-globe' }, effects: ['snowball', 'snowball'] }));
+    assert.equal(ok.ok, true);
+    assert.equal(ok.manifest.canvas.scene, 'snow-globe');
+    assert.deepEqual(ok.manifest.effects, ['snowball']);
+
+    assert.match(validateManifest(manifest({ canvas: { scene: 'aquarium' } })).errors.join(), /canvas\.scene/);
+    assert.match(validateManifest(manifest({ effects: 'snowball' })).errors.join(), /effects/);
+    const newer = validateManifest(manifest({ effects: ['confetti'] }));
+    assert.equal(newer.ok, true, 'a pack for a newer Weave still has its colours');
+    assert.match(newer.warnings.join(), /confetti/);
+    assert.deepEqual(validateManifest(manifest()).manifest.effects, []);
+});
+
+test('the compiled skin carries the scene and the effects, and the built-in look has neither', () => {
+    const c = compilePack({ manifest: manifest({ canvas: { scene: 'snow-globe' }, effects: ['snowball'] }) });
+    assert.equal(c.canvas.scene, 'snow-globe');
+    assert.deepEqual(c.effects, ['snowball']);
+    setCanvasTheme(c.canvas);
+    assert.equal(canvasTheme.scene, 'snow-globe');
+    resetCanvasTheme();
+    assert.equal(canvasTheme.scene, 'strands');
+});

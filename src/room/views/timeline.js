@@ -4,8 +4,10 @@
 // touches the DOM — which is what makes the whole column renderable from fixtures before a
 // socket exists, and testable afterwards without a browser.
 
+import { canvasTheme } from '../../theme/canvas.js';
 import { esc } from '../../ui/dom.js';
 import { icons } from '../icons.js';
+import { embedThumb } from '../embeds.js';
 import { avatar, displayName, adminBadge } from './parts.js';
 
 /** Bytes, in the units a person would actually say out loud. */
@@ -106,6 +108,9 @@ const linkPreview = (p, messageId) => (p ? `
  * A recognised video link: a click-to-play card, never an auto-loaded iframe. The
  * controller swaps in the provider's official embed player on click; until then the
  * message costs the room nothing.
+ *
+ * With no picture to show it is a plain card in the surface colours: the black backdrop
+ * belongs behind a video, and on its own it reads as something that failed to load.
  */
 const videoEmbed = (m) => {
     if (!m.embed) return '';
@@ -120,11 +125,12 @@ const videoEmbed = (m) => {
             referrerpolicy="no-referrer" title="Embedded ${esc(m.embed.label)} video"></iframe>
   </div>`;
     }
+    const thumb = embedThumb(m.embed, m.preview, m.failedThumbs);
     return `
-  <div class="video-embed" data-embed-play="${esc(m.id)}"
+  <div class="video-embed${thumb ? '' : ' no-thumb'}" data-embed-play="${esc(m.id)}"
        role="button" tabindex="0" aria-label="Play ${esc(m.embed.label)} video">
-    ${m.preview?.image ? `<img class="embed-thumb" src="${esc(m.preview.image)}" alt="" loading="lazy">` : ''}
-    <span class="embed-veil"></span>
+    ${thumb ? `<img class="embed-thumb" src="${esc(thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">
+    <span class="embed-veil"></span>` : ''}
     <span class="embed-play">${icons.play ?? '▶'}</span>
     <span class="embed-provider">${esc(m.embed.label)}</span>
   </div>`;
@@ -361,7 +367,7 @@ export const emptyState = (room = {}) => (room.id ? `
   <div class="timeline-empty">
     <span class="empty-mark" aria-hidden="true">${icons.weave}</span>
     <p class="empty-title">This is the start of ${esc(room.name ?? 'the room')}</p>
-    <p class="empty-sub">Say something, or just be here — the strands move when you do.</p>
+    <p class="empty-sub">Say something, or just be here — the ${canvasTheme.scene === 'snow-globe' ? 'snow moves' : 'strands move'} when you do.</p>
   </div>` : `
   <div class="timeline-empty">
     <span class="empty-mark" aria-hidden="true">${icons.weave}</span>

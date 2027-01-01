@@ -109,5 +109,49 @@ export function refusalItem(message, at = Date.now(), icon = 'dice') {
  */
 export const COMMAND_REFUSALS = new Set([
     'bad_usage', 'unknown_command', 'disabled', 'not_joined', 'no_channel', 'text_not_allowed',
-    'unknown_type',
+    'unknown_type', 'nobody_there', 'too_soon',
 ]);
+
+// ── snowballs ──────────────────────────────────────────────────────────────
+//
+// /snowball is the client's own command, not one of the server's list: it is offered only
+// while the skin on screen has the snowball effect. The server passes a throw on to the
+// person named and is told nothing about themes; THEIR client plays it only if its own skin
+// has the effect too. So neither the server nor the thrower learns who has which theme, and
+// the thrower's line says what it takes to land rather than claiming a hit.
+
+export const SNOWBALL = Object.freeze({
+    name: 'snowball',
+    usage: '/snowball @name',
+    describe: 'Throw a snowball at somebody\'s screen.',
+});
+
+/** What follows /snowball on a composed line, without the @; or null if it is another line. */
+export function snowballAim(body) {
+    const m = /^\/snowball(?:\s+([\s\S]*))?$/i.exec(String(body ?? '').trim());
+    return m ? (m[1] ?? '').trim().replace(/^@/, '').trim() : null;
+}
+
+/**
+ * Who a name means, as { person } or { error }.
+ *
+ * The name on screen first, spaces and all, and the username after it, since that is what
+ * picking somebody from the @ list puts there. Two people may share a display name; nobody
+ * shares a username, so that is the way to tell them apart.
+ */
+export function snowballTarget(aim, people = []) {
+    if (!aim) return { error: 'Say who to throw it at, for example /snowball @name.' };
+    const want = aim.toLowerCase();
+    const called = (key) => people.filter((p) => String(p[key] ?? '').toLowerCase() === want);
+    const shown = called('displayName');
+    if (shown.length > 1) return { error: `More than one person is called ${aim}. Use their username instead.` };
+    const person = shown[0] ?? called('username')[0];
+    if (!person) return { error: `There is nobody called ${aim} here.` };
+    if (person.presence === 'offline') return { error: `${person.displayName || person.username} is not online.` };
+    return { person };
+}
+
+/** A throw, as a line only the two people in it ever see: `who` did `text`. */
+export function snowballItem(who, text, at = Date.now()) {
+    return { kind: 'system', id: `snowball-${at}-${Math.random().toString(36).slice(2, 8)}`, icon: 'snowball', who, text, createdAt: at, local: true };
+}

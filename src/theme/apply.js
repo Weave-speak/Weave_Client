@@ -15,7 +15,7 @@ const BUILTIN_ICONS = { ...icons };
 
 let urls = [];
 let widgets = null;
-let active = null;   // { key, name, scheme }
+let active = null;   // { key, name, scheme, effects }
 
 /** Blank every pack file reference, for the start-up cache and for a skin with no files. */
 export const blankPackUrls = (css) => css.replace(/url\(\s*"pack:[^"]*"\s*\)/g, 'url("data:,")');
@@ -92,13 +92,14 @@ export function applySkin(compiled, pack, { key, allowScripts = true, widgetSour
         });
     }
 
-    active = { key, name: compiled.name, scheme: compiled.scheme };
+    active = { key, name: compiled.name, scheme: compiled.scheme, effects: compiled.effects ?? [] };
     announce();
     return {
         key,
         css: blankPackUrls(compiled.css),
         scheme: compiled.scheme,
         canvas: compiled.canvas,
+        effects: compiled.effects ?? [],
         chrome: compiled.chrome,
     };
 }
@@ -123,6 +124,9 @@ export function removeSkin({ keepStyle = false } = {}) {
 }
 
 export const activeSkin = () => active;
+
+/** Whether the skin on screen right now asks for one of the app's extras (EFFECTS in schema.js). */
+export const skinHas = (effect) => Boolean(active?.effects.includes(effect));
 
 /** Swap every icon already on the page for the current set's version of it. */
 function refreshIcons() {

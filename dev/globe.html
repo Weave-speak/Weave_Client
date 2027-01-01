@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<title>Weave — snow globe and snowball harness</title>
+<style>
+html, body { margin: 0; height: 100%; background: #14232f; color: #dbe7ef; font: 13px system-ui, sans-serif; }
+canvas#globe { position: fixed; inset: 0; width: 100%; height: 100%; }
+#tools { position: fixed; left: 12px; bottom: 12px; display: flex; gap: 12px; align-items: center; background: #203548; padding: 8px 12px; border-radius: 10px; }
+</style>
+</head>
+<body>
+<canvas id="globe"></canvas>
+<div id="tools">
+  <label>People <input id="people" type="range" min="0" max="60" value="7"> <output id="count"></output></label>
+  <label>Noise <input id="noise" type="range" min="0" max="1" step="0.01" value="0"></label>
+  <label>Hour <input id="hour" type="range" min="0" max="24" step="0.25" value="12"></label>
+  <label>Moon <input id="moon" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+  <label>Idle <input id="idle" type="range" min="0" max="8" step="0.1" value="0"> min</label>
+  <button id="throw" type="button">Throw a snowball</button>
+</div>
+<script type="module">
+// The snow globe on its own, with what it listens to on sliders, frost for as long as you have
+// been idle by the slider, and a snowball on demand. Development only; vite bundles index.html alone.
+import { SnowGlobe } from '../src/ui/snow-globe.js';
+import { throwSnowball } from '../src/ui/snowball.js';
+import { createFrost } from '../src/ui/frost.js';
+import { userHue } from '../src/ui/hue.js';
+
+const $ = (id) => document.getElementById(id);
+const names = Array.from({ length: 60 }, (_, i) => `person-${i * 37}`);
+window.globe = new SnowGlobe($('globe'), {
+    maxFps: 30,
+    hour: () => Number($('hour').value),
+    moon: () => Number($('moon').value),
+    getState: () => ({
+        participants: names.slice(0, Number($('people').value)).map((id) => ({ id, hue: userHue(id) })),
+        noise: Number($('noise').value),
+    }),
+});
+window.globe.start();
+$('moon').addEventListener('input', () => { window.globe._built = ''; });
+// The pointer would melt it at once, so here only the slider does.
+window.frost = createFrost({ idleMs: () => Number($('idle').value) * 60_000, tickMs: 200 });
+$('people').addEventListener('input', () => { $('count').value = $('people').value; });
+$('count').value = $('people').value;
+$('throw').addEventListener('click', () => throwSnowball());
+</script>
+</body>
+</html>

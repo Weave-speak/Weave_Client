@@ -6,7 +6,7 @@ a protocol needs clients, and nobody should have to open-source their app to tal
 Weave server. One source tree, three builds — browser (`npm run build`), Electron desktop
 (`npm run build:desktop`), and the guided phone app (`npm run build:guided`, below).
 
-Current release: **0.1.85**. Windows installers are published to GitHub Releases, unsigned,
+Current release: **0.1.86**. Windows installers are published to GitHub Releases, unsigned,
 so SmartScreen warns until a certificate exists.
 
 ## Commands
@@ -65,6 +65,7 @@ holds the app log. Fatal startup errors go to `%TEMP%\weave\startup-crash.log`.
 | Native window, IPC, capture picker, updates | `electron/app.js` |
 | Colors, spacing, radii | `src/styles/tokens.css` |
 | The strands — speaking strings, the room background, the sign-in screen | `src/ui/loom.js`, `src/ui/weave-background.js`, `src/ui/join-background.js` |
+| The snow globe a skin may show instead of the strands, the snowball (`/snowball`, and at start-up), and frost while idle | `src/ui/snow-globe.js` (snow, people), `src/ui/globe-art.js` (how it looks), `src/ui/snowball.js`, `src/ui/frost.js`; asked for by `canvas.scene` and `effects` in `src/theme/schema.js`; all on sliders in `dev/globe.html` |
 | Screen share quality, and the chooser that asks for it | `src/media/presets.js`, `shareSetupView` in `src/room/views/stage.js` |
 | Strong noise suppression (RNNoise) | `src/media/denoise-worklet.js` (audio thread), `src/media/denoiser.js` (when it may be trusted), spliced in by `src/media/chain.js`; compare by ear in `dev/mic.html` |
 | Slash commands (`/roll`), the offer while typing one | `src/room/commands.js` |
